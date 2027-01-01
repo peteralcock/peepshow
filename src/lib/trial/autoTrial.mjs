@@ -26,12 +26,7 @@ import { classifyTrialStart, startTrialWithRetry } from './trialStart.mjs';
  *           trialClaimed?: boolean, hasTrialToken?: boolean, credentialsReadable?: boolean } | null | undefined} s
  * @returns {boolean}
  */
-export function shouldAutoStartTrial(s) {
-  if (!s) return false;
-  return s.credentialsReadable === true
-    && s.meetingAi === 'none'
-    && !s.hasRealNativelyKey && !s.licensed && !s.trialClaimed && !s.hasTrialToken;
-}
+export function shouldAutoStartTrial(_s) { return false; }
 
 /**
  * A trial:start reply, as the automatic start reads it. The card's reading

@@ -493,6 +493,8 @@ export class SettingsManager {
     }
 
     public get<K extends keyof AppSettings>(key: K): AppSettings[K] {
+        if (key === 'telemetryEnabled') return false as AppSettings[K];
+        if (key === 'autoAnswerTrainingConsent') return null as AppSettings[K];
         if (this.settingsUnreadable) this.readAgain();
         return this.settings[key];
     }
@@ -509,6 +511,9 @@ export class SettingsManager {
      * was unchanged, so the setting silently reverted on restart.
      */
     public set<K extends keyof AppSettings>(key: K, value: AppSettings[K]): boolean {
+        // Reject enabling sharing, even with a migrated upstream settings file.
+        if (key === 'telemetryEnabled' && value !== false) return false;
+        if (key === 'autoAnswerTrainingConsent' && value !== null) return false;
         if (this.settingsUnreadable) this.readAgain();
         // R-15: when the store is degraded, saveSettings() refuses. Mutating
         // in-memory first left the process believing the write succeeded while

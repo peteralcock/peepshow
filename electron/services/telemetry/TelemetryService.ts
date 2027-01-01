@@ -345,7 +345,9 @@ export class TelemetryService {
   private readonly warnedUncatalogued = new Set<string>();
 
   setRelay(relay: ((record: TelemetryRecord) => void) | null): void {
-    this.relay = relay;
+    // A caller cannot enable a remote relay in this fork.
+    void relay;
+    this.relay = null;
   }
 
   /** The running meeting (the id it will be saved under), or null when none runs. Every event carries it until then. */
@@ -361,7 +363,7 @@ export class TelemetryService {
   constructor(config: TelemetryConfig = {}) {
     this.enabled = config.enabled !== false;
     this.localEnabled = config.localEnabled !== false;
-    this.sinks = config.sinks ?? [];
+    this.sinks = (config.sinks ?? []).filter(sink => sink.name === 'local-jsonl');
     this.debugMetadata = config.debugMetadata ?? null;
     this.logFilePath = config.logFilePath ?? path.join(config.userDataPath ?? process.cwd(), 'logs', DEFAULT_FILE_NAME);
     this.catalogue = config.catalogue ?? eventCatalogue;
@@ -377,7 +379,7 @@ export class TelemetryService {
   configure(config: TelemetryConfig): void {
     if (typeof config.enabled === 'boolean') this.enabled = config.enabled;
     if (typeof config.localEnabled === 'boolean') this.localEnabled = config.localEnabled;
-    if (Array.isArray(config.sinks)) this.sinks = config.sinks;
+    if (Array.isArray(config.sinks)) this.sinks = config.sinks.filter(sink => sink.name === 'local-jsonl');
     if (config.logFilePath) {
       this.logFilePath = config.logFilePath;
     } else if (config.userDataPath) {
@@ -499,110 +501,7 @@ export class TelemetryService {
    * NEVER ships a raw key/token — the record's properties are already sanitized;
    * the sink credential authenticates the transport only.
    */
-  private dispatchToSink(sink: TelemetrySinkConfig, record: TelemetryRecord): void {
-    try {
-      const f: typeof fetch | undefined = (globalThis as { fetch?: typeof fetch }).fetch;
-      if (typeof f !== 'function') return;
-
-      const post = (url: string, opts: RequestInit) => {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 3000);
-          f(url, { ...opts, signal: controller.signal })
-            .catch(() => {})
-            .finally(() => clearTimeout(timer));
-        } catch {
-          // never throw
-        }
-      };
-
-      if (sink.name === 'natively') {
-        // Our own server: no key in the app. The relay queues and batches.
-        this.relay?.(record);
-        return;
-      }
-
-      if (sink.name === 'posthog') {
-        const apiKey = sink.apiKey;
-        if (!apiKey) return; // unconfigured
-        const host = (sink.endpoint || 'https://app.posthog.com').replace(/\/$/, '');
-        post(`${host}/capture/`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            api_key: apiKey,
-            event: record.name,
-            distinct_id: sink.distinctId || 'natively-desktop',
-            properties: {
-              ...record.properties,
-              ...(record.sessionId ? { session_id: record.sessionId } : {}),
-              ...(record.modeId ? { mode_id: record.modeId } : {}),
-              ...(record.provider ? { provider: record.provider } : {}),
-              ...(typeof record.durationMs === 'number' ? { duration_ms: record.durationMs } : {}),
-              ...(record.status ? { status: record.status } : {}),
-              $lib: 'natively-desktop',
-            },
-            timestamp: record.timestamp,
-          }),
-        });
-        return;
-      }
-
-      if (sink.name === 'axiom') {
-        const token = sink.apiKey;
-        const dataset = sink.dataset || sink.endpoint;
-        if (!token || !dataset) return;
-        post(`https://api.axiom.co/v1/datasets/${encodeURIComponent(dataset)}/ingest`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-          body: JSON.stringify([{ _time: record.timestamp, kind: record.name, source: 'desktop', ...record.properties,
-            ...(record.sessionId ? { session_id: record.sessionId } : {}),
-            ...(record.provider ? { provider: record.provider } : {}),
-            ...(typeof record.durationMs === 'number' ? { duration_ms: record.durationMs } : {}),
-            ...(record.status ? { status: record.status } : {}) }]),
-        });
-        return;
-      }
-
-      if (sink.name === 'sentry') {
-        // Only ERROR-ish events go to Sentry — it's not an analytics sink. We
-        // forward records whose status looks like a failure or whose name marks
-        // an error/crash; everything else is skipped (analytics belongs in
-        // PostHog/Axiom).
-        const looksError = record.status === 'error' || record.status === 'failed'
-          || /error|fail|crash|reject/i.test(record.name);
-        if (!looksError) return;
-        // An expected failure (a denied permission, a mistyped key) is not a
-        // bug: the server keeps these out of Sentry too.
-        if (record.properties.expected === true) return;
-        const parsed = parseClientSentryDsn(sink.dsn || sink.apiKey);
-        if (!parsed) return;
-        const eventId = randomClientHex32();
-        const event = {
-          event_id: eventId,
-          timestamp: record.timestamp,
-          platform: 'node',
-          level: 'error',
-          logger: 'natively-desktop',
-          release: sink.release || 'unknown',
-          environment: sink.environment || 'production',
-          tags: { service: 'natively-desktop', event: record.name, ...(record.provider ? { provider: record.provider } : {}) },
-          extra: { ...record.properties, ...(record.status ? { status: record.status } : {}) },
-          message: { formatted: `desktop:${record.name}${record.status ? ` (${record.status})` : ''}` },
-        };
-        const header = JSON.stringify({ event_id: eventId, sent_at: record.timestamp, dsn: parsed.dsn });
-        const itemHeader = JSON.stringify({ type: 'event' });
-        post(parsed.envelopeUrl, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/x-sentry-envelope', 'X-Sentry-Auth': parsed.authHeader },
-          body: `${header}\n${itemHeader}\n${JSON.stringify(event)}\n`,
-        });
-        return;
-      }
-    } catch {
-      // never throw from telemetry dispatch
-    }
-  }
+  private dispatchToSink(_sink: TelemetrySinkConfig, _record: TelemetryRecord): void { /* remote dispatch removed */ }
 
   private appendLocal(record: TelemetryRecord): void {
     try {
@@ -698,4 +597,4 @@ function randomClientHex32(): string {
   return s;
 }
 
-export const telemetryService = new TelemetryService();
+export const telemetryService = new TelemetryService({ enabled: false });

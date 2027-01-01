@@ -1,5 +1,7 @@
 # Privacy Policy
 
+> **Peepshow fork:** the inherited upstream policy below is historical context, not a description of this fork's current defaults. See [Peepshow privacy hardening](docs/PEEPSHOW_PRIVACY_HARDENING.md) for disabled reporting, network approvals, and remaining limitations.
+
 _Last updated: December 30th 2026_
 
 This policy describes how **Natively** — the desktop application, the **Natively Pro** licensed features, and the **Natively API** managed service — handles your data. We've tried to write it like a person, not a lawyer.
