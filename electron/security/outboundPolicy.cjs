@@ -71,11 +71,27 @@ function requestDestinations(protocol, args) {
   if (typeof target === 'string' && /^https?:\/\//i.test(target)) destinations.push(new URL(target));
   return destinations;
 }
+// The ws client supplies createConnection even for ordinary TCP and TLS
+// upgrades. Use Node's own one-off agent for these requests. Never invoke an
+// arbitrary connector just because the caller supplied WebSocket headers.
+function useStandardWebSocketTransport(args) {
+  const index = typeof args[0] === 'string' || args[0] instanceof URL ? 1 : 0;
+  const options = args[index];
+  if (typeof options?.createConnection !== 'function' || options.method !== 'GET') return;
+  if (String(options.headers?.Upgrade).toLowerCase() !== 'websocket' ||
+      String(options.headers?.Connection).toLowerCase() !== 'upgrade') return;
+  if (options.socket !== undefined) throw new Error('Custom WebSocket sockets are not permitted');
+  const standard = { ...options, agent: false };
+  delete standard.createConnection;
+  delete standard.lookup;
+  args[index] = standard;
+}
 function guardNodeRequests(policy, http, https) {
   for (const [protocol, mod] of [['http:', http], ['https:', https]]) {
     for (const name of ['request', 'get']) {
       const original = mod[name];
       mod[name] = function (...args) {
+        useStandardWebSocketTransport(args);
         for (const target of requestDestinations(protocol, args)) policy.assertAllowed(target);
         return Reflect.apply(original, this, args);
       };

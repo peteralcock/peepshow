@@ -50,3 +50,52 @@ test('Chromium loads local assets but protects HTTP and websocket egress', () =>
   assert.equal(allowChromiumUrl(p, 'https://remote-image.test/pixel'), false);
   assert.equal(allowChromiumUrl(p, 'https://api.natively.software'), false);
 });
+
+test('ws completes a loopback upgrade and rejects unapproved streaming hosts before DNS', { timeout: 5000 }, async t => {
+  const http = require('node:http');
+  const https = require('node:https');
+  const { once } = require('node:events');
+  const { WebSocket, WebSocketServer } = require('ws');
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  const restore = [http, https].map(mod => {
+    const { request, get } = mod;
+    return () => Object.assign(mod, { request, get });
+  });
+  t.after(() => {
+    for (const reset of restore) reset();
+    for (const client of server.clients) client.terminate();
+    server.close();
+  });
+  await once(server, 'listening');
+  guardNodeRequests(createOutboundPolicy(), http, https);
+  const client = new WebSocket('ws://127.0.0.1:' + server.address().port + '/stream');
+  t.after(() => client.terminate());
+  await once(client, 'open');
+  assert.equal(client.readyState, WebSocket.OPEN);
+  client.close();
+  await once(client, 'close');
+  let lookups = 0;
+  assert.throws(() => new WebSocket('wss://unapproved.invalid/stream', {
+    lookup() { lookups++; },
+  }), { code: 'PEEPSHOW_EGRESS_BLOCKED' });
+  assert.equal(lookups, 0);
+});
+
+test('approved secure upgrades use the built-in transport and reject socket overrides', () => {
+  const seen = [];
+  const fake = () => ({ request(options) { seen.push(options); }, get() {} });
+  const http = fake(), https = fake();
+  guardNodeRequests(createOutboundPolicy('https://stream.example.test'), http, https);
+  const options = {
+    host: 'stream.example.test', port: 443, method: 'GET',
+    headers: { Connection: 'Upgrade', Upgrade: 'websocket' },
+    createConnection() { assert.fail('caller-supplied connector ran'); },
+  };
+  https.request(options);
+  assert.equal(seen[0].createConnection, undefined);
+  assert.equal(seen[0].agent, false);
+  assert.throws(() => https.request({ ...options, host: 'blocked.invalid' }), { code: 'PEEPSHOW_EGRESS_BLOCKED' });
+  assert.throws(() => https.request({ ...options, socketPath: '/tmp/unused.sock' }), /socket/i);
+  assert.throws(() => https.request({ ...options, headers: {} }), /connection/i);
+  assert.equal(seen.length, 1);
+});
