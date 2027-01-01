@@ -156,15 +156,7 @@ export class FunnelTelemetry {
         return v && /^https?:\/\//.test(v) ? v : undefined;
     }
 
-    public isEnabled(): boolean {
-        try {
-            if (!usageFlagEnabled(process.env.NATIVELY_FUNNEL_ENABLED)) return false;
-            if (SettingsManager.getInstance().get('telemetryEnabled') === false) return false;
-            return app.isPackaged || !!this.devEndpoint();
-        } catch {
-            return false;
-        }
-    }
+    public isEnabled(): boolean { return false; }
 
     // ── Disk ─────────────────────────────────────────────────────────────────
 
@@ -263,17 +255,7 @@ export class FunnelTelemetry {
      * first if needed), for other routes that vouch for an install the same
      * way: shared Auto Answer transcripts (premium/electron/autoAnswer/training). Never throws.
      */
-    public async installToken(installId: string): Promise<string | undefined> {
-        // Sharing transcripts is its own consent: a user who turned Usage
-        // statistics off but agreed to share still needs the token, or every
-        // upload is refused (401) forever. Registration only, for this call;
-        // funnel events stay off.
-        this.tokenForSharing += 1;
-        try {
-            const r = await this.getRegistrar().ensureToken(installId);
-            return typeof (r as any)?.token === 'string' ? (r as any).token : undefined;
-        } catch { return undefined; } finally { this.tokenForSharing -= 1; }
-    }
+    public async installToken(_installId: string): Promise<string | undefined> { return undefined; }
     private tokenForSharing = 0;
 
     private getRegistrar(): InstallRegistrar {
@@ -345,15 +327,7 @@ export class FunnelTelemetry {
     }
 
     /** Record one event. Never throws. */
-    public track(eventType: string, props?: FunnelProps): FunnelTrackResult {
-        let result: FunnelTrackResult;
-        try { result = this.getClient().track(eventType, props); } catch { return 'error'; }
-        // Both ways a checkout link leaves (the open-external IPC and a window
-        // opened by the page) end here, so both are remembered. Only a queued
-        // event is: with Usage statistics off nothing is written.
-        if (eventType === 'checkout_opened' && result === 'queued') this.rememberCheckout(props);
-        return result;
-    }
+    public track(_eventType: string, _props?: FunnelProps): FunnelTrackResult { return 'disabled'; }
 
     private rememberCheckout(props?: FunnelProps): void {
         try {
@@ -396,6 +370,7 @@ export class FunnelTelemetry {
     }
 
     public start(): void {
+        if (!this.isEnabled()) return;
         try {
             if (this.timer) return;
             this.timer = setInterval(() => { void this.tick(); }, DISPATCH_INTERVAL_MS);
@@ -420,6 +395,7 @@ export class FunnelTelemetry {
     }
 
     public async tick(): Promise<void> {
+        if (!this.isEnabled()) return;
         try {
             this.reportLifecycle();
             await this.getClient().dispatchOnce();
@@ -874,13 +850,8 @@ export class FunnelTelemetry {
      * the checkout (checkout_opened) stays behind the switch: track() checks it.
      */
     public tagOutgoingUrl(url: string, surface?: string): { url: string; checkout: boolean; product: string | null; surface: string } {
-        const where = typeof surface === 'string' && /^[a-z0-9_]{1,40}$/.test(surface) ? surface : 'other';
-        try {
-            const tagged = tagCheckoutUrl(url, { installId: this.installId(), surface: where });
-            return { ...tagged, url: tagged.checkout ? viaWebsiteCheckout(tagged.url) : tagged.url, surface: where };
-        } catch {
-            return { url, checkout: false, product: null, surface: where };
-        }
+        // Never append an install identifier or rewrite links to the upstream website.
+        return { url, checkout: false, product: null, surface: surface || 'other' };
     }
 
     /**

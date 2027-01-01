@@ -248,80 +248,11 @@ export class ReviewService {
 
     /** Sync the local ledger with the server's view of the world. Useful
      *  on app launch so a "Don't show again" from another install sticks. */
-    async syncWithBackend(apiKey: string | null, hardwareId: string | null): Promise<void> {
-        try {
-            const headers: Record<string, string> = nativelyIdentityHeaders()
-            if (apiKey) headers["x-natively-key"] = apiKey
-            const params = new URLSearchParams()
-            if (hardwareId) params.set("hwid", hardwareId)
-            const url = `${NATIVELY_API_URL}/api/reviews/prompt-state?${params}`
-            const res = noteNoticesVersion(await fetch(url, { method: "GET", headers, signal: AbortSignal.timeout(8000) }))
-            if (!res.ok) return
-            const data = await res.json()
-            if (!data?.state) return
-            const remote = data.state
-            // CRITICAL FIX (audit HIGH #7): when the backend reports MORE
-            // restrictive dismissal state than local, mirror everything —
-            // not just the boolean flags. Without this, a user who dismissed
-            // on another install (via a shared HWID) would be re-prompted
-            // here because local `last_dismissed_at` was null.
-            const remoteDismissedAtMs = remote.last_dismissed_at ? new Date(remote.last_dismissed_at).getTime() : 0
-            const localDismissedAtMs = this.state.last_dismissed_at ? new Date(this.state.last_dismissed_at).getTime() : 0
-            const remoteHasNewerDismissal = !!remoteDismissedAtMs && remoteDismissedAtMs > localDismissedAtMs
-            if (remote.has_reviewed || remote.dont_show_again || (remote.dismissed_count || 0) > (this.state.dismissed_count || 0) || remoteHasNewerDismissal) {
-                this.state.has_reviewed = !!remote.has_reviewed
-                this.state.dont_show_again = !!remote.dont_show_again
-                this.state.dismissed_count = Math.max(this.state.dismissed_count, remote.dismissed_count || 0)
-                this.state.next_eligible_at = remote.next_eligible_at
-                // Mirror the MOST RECENT dismissal timestamp so the redisplay
-                // 7-day window is anchored to the latest user interaction.
-                if (remoteHasNewerDismissal) {
-                    this.state.last_dismissed_at = remote.last_dismissed_at
-                }
-                this.scheduleWrite()
-            }
-        } catch {
-            // Best-effort sync; never block startup on it.
-        }
-    }
+    async syncWithBackend(_apiKey: string | null, _hardwareId: string | null): Promise<void> { /* disabled */ }
 
-    /** Fire-and-forget usage sync after a session ends. */
-    async reportUsage(apiKey: string | null, hardwareId: string | null, usageMs: number): Promise<void> {
-        try {
-            const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
-            if (apiKey) headers["x-natively-key"] = apiKey
-            noteNoticesVersion(await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({
-                    hardware_id: hardwareId,
-                    // Backend treats usage_ms as an INCREMENT. Send only this
-                    // session's elapsed delta, never the cumulative local total.
-                    event: { type: "session", usage_ms: Math.max(0, usageMs) },
-                }),
-                signal: AbortSignal.timeout(8000),
-            }))
-        } catch {
-            // Best-effort.
-        }
-    }
+    async reportUsage(_apiKey: string | null, _hardwareId: string | null, _usageMs: number): Promise<void> { /* disabled */ }
 
-    async reportEvent(apiKey: string | null, hardwareId: string | null, event: Record<string, unknown>): Promise<void> {
-        try {
-            const headers: Record<string, string> = { "Content-Type": "application/json", ...nativelyIdentityHeaders() }
-            if (apiKey) headers["x-natively-key"] = apiKey
-            noteNoticesVersion(await fetch(`${NATIVELY_API_URL}/api/reviews/prompt-state`, {
-                method: "POST",
-                headers,
-                body: JSON.stringify({ hardware_id: hardwareId, event }),
-                signal: AbortSignal.timeout(8000),
-            }))
-        } catch {
-            // Best-effort.
-        }
-    }
-
-    // ── API call helpers used by the modal ─────────────────────────────────
+    async reportEvent(_apiKey: string | null, _hardwareId: string | null, _event: Record<string, unknown>): Promise<void> { /* disabled */ }
 
     async submitReview(apiKey: string | null, hardwareId: string | null, payload: {
         rating: number

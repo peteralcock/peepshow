@@ -1,11 +1,7 @@
-// Where natively-api lives: NATIVELY_API_URL when set (a local or staging
-// server), else production, with no trailing slash. One definition, so pointing
-// the app at another server moves every managed route together (chat, usage,
-// telemetry, reviews, reranking, entitlement, share links) rather than leaving
-// one part quietly on production.
-
-export const DEFAULT_NATIVELY_API_URL = 'https://api.natively.software';
-
+// The upstream hosted API is not a default provider in Peepshow.
+export const DEFAULT_NATIVELY_API_URL = 'https://natively-disabled.invalid';
 export function nativelyApiBase(env: NodeJS.ProcessEnv = process.env): string {
+    // A private self-hosted deployment is optional; the outbound policy also
+    // requires its exact HTTPS origin to be explicitly approved.
     return (env.NATIVELY_API_URL || DEFAULT_NATIVELY_API_URL).replace(/\/+$/, '');
 }

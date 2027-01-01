@@ -1,6 +1,7 @@
 // The app's entry point (package.json "main"). It only starts main.js, from its
 // code cache when the build left one: see utils/mainCodeCache.ts. Everything
 // else, the native-arch gate first, stays in main.ts.
+import './security/installOutboundPolicy.cjs';
 import path from 'node:path';
 import { runWithCodeCache } from './utils/mainCodeCache';
 
