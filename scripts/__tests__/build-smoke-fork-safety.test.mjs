@@ -33,6 +33,18 @@ test('trusted runs cannot silently downgrade when the premium credential is miss
   assert.match(workflow, /Run intelligence unit tests\s+if: \$\{\{ !cancelled\(\) && steps\.smoke_scope\.outputs\.mode == 'full' \}\}/);
 });
 
+test("a fork's own pushes get the core scope too, and both legs test the outbound policy", () => {
+  // Without this every push to a fork's main failed here: it has no credential,
+  // and it is no pull request. Only the vendor's repository can be missing one.
+  assert.match(workflow, /IS_UPSTREAM: \$\{\{ github\.repository == 'Natively-AI-assistant\/natively-cluely-ai-assistant' \}\}/);
+  assert.match(workflow, /elif \[ "\$IS_FORK_PR" = "true" \] \|\| \[ "\$IS_UPSTREAM" != "true" \]; then\s+echo "mode=core"/);
+  // No scope and no platform is left out.
+  for (const script of ['test:privacy', 'test:privacy:electron']) {
+    assert.ok(packageJson.scripts[script], script);
+    assert.match(workflow, new RegExp(`- name: [^\\n]+\\n\\s+if: \\$\\{\\{ !cancelled\\(\\) \\}\\}\\n\\s+run: npm run ${script}\\n`), script);
+  }
+});
+
 test('a missing premium/ builds the core for development but can never be packaged', () => {
   assert.equal(packageJson.scripts['build:electron'], 'node scripts/build-electron.js');
   assert.match(packageJson.scripts['build:electron:core-smoke'], /NATIVELY_CORE_SMOKE=1/);

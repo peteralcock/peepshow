@@ -68,19 +68,21 @@ jobs:
       # private premium submodule. They run a real core compile + focused core
       # tests instead. Trusted PRs and main must have the credential and keep
       # running the complete premium build/test gate; a missing trusted secret
-      # is an explicit failure, never a silent downgrade.
+      # is an explicit failure, never a silent downgrade. A fork's own runs
+      # (its main, its schedule) have no credential to miss: core as well.
       - name: Select smoke scope
         id: smoke_scope
         env:
           SUBMODULE_TOKEN: ${{ secrets.SUBMODULE_TOKEN || secrets.GH_APP_TOKEN }}
           IS_FORK_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+          IS_UPSTREAM: ${{ github.repository == 'Natively-AI-assistant/natively-cluely-ai-assistant' }}
         shell: bash
         run: |
           if [ -n "${SUBMODULE_TOKEN:-}" ]; then
             echo "mode=full" >> "$GITHUB_OUTPUT"
-          elif [ "$IS_FORK_PR" = "true" ]; then
+          elif [ "$IS_FORK_PR" = "true" ] || [ "$IS_UPSTREAM" != "true" ]; then
             echo "mode=core" >> "$GITHUB_OUTPUT"
-            echo "::notice::Private premium source is unavailable to fork PRs; running the fork-safe core smoke scope."
+            echo "::notice::Private premium source is unavailable to forks; running the fork-safe core smoke scope."
           else
             echo "mode=invalid" >> "$GITHUB_OUTPUT"
           fi
@@ -137,6 +139,18 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
+
+      # Peepshow's outbound policy (docs/PEEPSHOW_PRIVACY_HARDENING.md): its
+      # unit tests, then the real runtime of this platform against a listener
+      # that stands for the outside world. Early, and in every scope: a hole
+      # here matters more than anything below.
+      - name: Test the outbound policy
+        if: ${{ !cancelled() }}
+        run: npm run test:privacy
+
+      - name: Check that nothing gets out of Electron
+        if: ${{ !cancelled() }}
+        run: npm run test:privacy:electron
 
       # Belt-and-suspenders: confirm postinstall produced correct-arch
       # binaries. The macOS runner is arm64, so x86_64 here means the install
