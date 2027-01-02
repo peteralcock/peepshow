@@ -289,6 +289,14 @@ describe('what the app says when the selected local model did not answer', () =>
     await local.stop();
   });
 
+  test('a question about a past meeting, and Ollama itself says why it cannot answer it', async () => {
+    const memory = 'model requires more system memory (8.4 GiB) than is available (5.1 GiB)';
+    const local = reader({ chatError: memory });
+    const ai = await picked('Ollama', await local.start());
+    assert.equal(await answerOf(() => read(ai.streamChatWithGemini('What about the budget?', undefined, 'We spoke about the budget.'))), `failed: Ollama answered with an error (HTTP 500): ${memory}`);
+    await local.stop();
+  });
+
   for (const [kind, start, name, before] of [
     ['Ollama', reader, 'Ollama', (ai) => ai.refreshOllamaVisionModel()],
     ['a server of their own', modelServer, 'My server', () => {}],

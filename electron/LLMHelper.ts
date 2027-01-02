@@ -148,11 +148,21 @@ const NATIVELY_API_URL = nativelyApiBase();
 
 /** A server of the user's own that they removed: there is nothing to ask, and nobody else is asked (selectionWorksAlone). */
 const REMOVED_SERVER_MESSAGE = `${LOCAL_MODEL_FAILED}its server was removed. Pick another model in Settings > AI Providers.`;
+/** Fixed start of what Ollama itself answered in place of a reply (src/lib/chatFailure.mjs). */
+const OLLAMA_ERROR = 'Ollama answered with an error';
 const removedServer = (id: string): CustomProvider => ({ id, name: 'Removed server', curlCommand: '', localOnly: true });
 
 /** A screenshot that nobody could be asked about, as the user reads it. */
 const NO_READER_RE = /^No vision-capable provider configured\.\s*/;
 const noReaderText = (reason: string): string => reason.replace(NO_READER_RE, "I can't read screenshots with the current setup. ");
+
+/** How a chain of AIs that stand in for one another names each of them: a rung's name begins with its provider's. */
+const RUNG_LABEL: Record<DirectAssistProvider, string> = {
+  natively: 'Natively', gemini: 'Gemini', openai: 'OpenAI', claude: 'Claude', groq: 'Groq', deepseek: 'DeepSeek',
+  'codex-cli': 'Codex CLI', antigravity: 'Antigravity', opencode: 'OpenCode', openrouter: 'OpenRouter', litellm: 'LiteLLM',
+  nvidia_nim: 'NVIDIA NIM', ninerouter: '9Router', fluxion: 'Sidrune', agentrouter: 'AgentRouter',
+  ollama: 'Ollama', custom: 'Custom', curl: 'Custom',
+};
 
 /** The server of the user's own with this id. One that they removed is still no cloud model. */
 function ownServer(id: string, saved: (CustomProvider | CurlProvider)[]): CustomProvider | null {
@@ -2397,6 +2407,7 @@ export class LLMHelper {
    * /v1 POST routes 401 without one even though every GET answers openly.
    */
   public setNinerouterConfig(apiKey: string, baseURL: string, maxTokens?: number, thinking?: string | null) {
+    this._providerBreaker = undefined;
     const trimmedURL = (baseURL || '').trim();
     this.visionHealth.delete('ninerouter'); // new config → its selection leads again at once
     if (!trimmedURL) {
@@ -3642,6 +3653,7 @@ export class LLMHelper {
 
   /** A server of the user's own was changed or removed: the running selection and the spares follow. */
   public setOwnServers(ownServers: (CustomProvider | CurlProvider)[]): void {
+    this._providerBreaker = undefined; // it may be open for the address that was corrected
     this.configuredCustomProviders = ownServers;
     if (this.customProvider) this.customProvider = ownServer(this.customProvider.id, ownServers) ?? removedServer(this.customProvider.id);
   }
@@ -4376,8 +4388,11 @@ export class LLMHelper {
       });
 
       if (!response.ok) {
+        // It runs, and says itself what is wrong: a model that is gone, too little memory.
         const body = await response.text().catch(() => '');
-        throw new Error(`Ollama API error: ${response.status} ${response.statusText} ${body.slice(0, 200)}`);
+        let reason: unknown = '';
+        try { reason = JSON.parse(body)?.error; } catch { /* not its own answer */ }
+        throw Object.assign(new Error(`${OLLAMA_ERROR} (HTTP ${response.status}): ${typeof reason === 'string' && reason ? reason : body.slice(0, 200)}`), { status: response.status });
       }
 
       const data: any = await response.json();
@@ -4385,7 +4400,7 @@ export class LLMHelper {
       return out;
     } catch (error: any) {
       console.error("[LLMHelper] Error calling Ollama:", error?.message || error);
-      if (policyRefusal(error)) throw error;
+      if (policyRefusal(error) || error?.message?.startsWith(OLLAMA_ERROR)) throw error;
       throw new Error(`Failed to connect to Ollama: ${error.message}. Make sure Ollama is running on ${this.ollamaUrl}`);
     }
   }
@@ -11090,7 +11105,7 @@ let isMultimodal = !!(imagePaths?.length);
     // cannot get a fresh 16k on each retry. See capOutput.
     const outputBudget: { chars: number; truncated?: boolean } = { chars: 0 };
     const alone = providers.length === 1;
-    let firstFailure: any;
+    const told = this.failureToTell(providers.map((p) => p.name));
 
     for (let rotation = 0; rotation < MAX_FULL_ROTATIONS && providers.length > 0; rotation++) {
       if (abortSignal?.aborted) return;
@@ -11127,7 +11142,7 @@ let isMultimodal = !!(imagePaths?.length);
             return;
           }
           console.warn(`[LLMHelper] ⚠️ ${provider.name} failed: ${err.message}`);
-          firstFailure ??= err;
+          told.note(provider.name, err);
           // Our network policy refuses it every time: not asked again.
           if (policyRefusal(err)) providers.splice(i--, 1);
           // Continue to next provider
@@ -11139,9 +11154,9 @@ let isMultimodal = !!(imagePaths?.length);
     console.error(`[LLMHelper] ❌ All providers exhausted after ${MAX_FULL_ROTATIONS} rotations`);
     // The user's own endpoint alone: its reason, as live chat shows it. The
     // first one: after some failures the breaker answers 503 in its place.
-    const firstError = String(firstFailure?.message ?? '');
-    yield policyRefusal(firstFailure) ?? (alone && isProviderErrorProse(firstError)
-      ? firstError
+    const said = String((told.error as Error | undefined)?.message ?? '');
+    yield policyRefusal(told.error) ?? (alone && isProviderErrorProse(said)
+      ? said
       : "All AI services are currently unavailable. Please check your API keys and try again.");
   }
 
@@ -11199,13 +11214,18 @@ let isMultimodal = !!(imagePaths?.length);
     abortSignal?: AbortSignal,
   ): AsyncGenerator<string, void, unknown> {
     const ordered = await this.buildVisionChain(req);
+    const told = this.failureToTell(ordered.map((rung) => rung.name));
+    const failed = (id: string, err: unknown): void => {
+      told.note(ordered.find((rung) => rung.id === id)?.name ?? '', err);
+      this.noteAiFailed(abortSignal, err);
+    };
 
     // Delegate the first-token-commit + retry + circuit-breaker state machine.
     // Hedging is on, but only the Natively rung sets hedgeWith (its parallel
     // retry, see NATIVELY_VISION_HEDGE_MS); the Gemini cascade stays strict
     // serial (flash-lite → flash → pro) and nothing else is raced. The delay
     // floor is 4s; the engine's TTFT average (×0.6) can push it to 6s at most.
-    yield* runStreamingVisionFallback(
+    const stream = runStreamingVisionFallback(
       ordered,
       {
         ...DEFAULT_VISION_FALLBACK_CONFIG,
@@ -11219,7 +11239,7 @@ let isMultimodal = !!(imagePaths?.length);
         log: (m) => console.log(m),
         warn: (m) => console.warn(m),
         onRungOpen: (id, attempt) => this.noteAnsweringAi(abortSignal, id, this.visionRungModel(id, attempt)),
-        onRungFailed: (_id, err) => this.noteAiFailed(abortSignal, err),
+        onRungFailed: failed,
         isRefusal: (err) => policyRefusal(err) !== null,
         // Mirrors the non-streaming vision path's 404 handling (see the
         // onModelError call in generateWithVisionFallback). Without this the
@@ -11239,6 +11259,13 @@ let isMultimodal = !!(imagePaths?.length);
       },
       abortSignal,
     );
+    try {
+      yield* stream;
+    } catch (err: any) {
+      // More than one was asked: the engine hands over the first one's failure.
+      if (err?.firstProviderError) err.cause = told.error;
+      throw err;
+    }
   }
 
   /**
@@ -13528,6 +13555,9 @@ let isMultimodal = !!(imagePaths?.length);
     // The last provider error seen on the way down, so an exhausted chain can say
     // "the providers failed" rather than "none is configured" (F-ACC-10).
     let lastProviderError: unknown = null;
+    /** What the first AI that was asked failed with, and what the selected model did, where others are asked after it. */
+    let firstError: unknown = null;
+    let selectedError: unknown = null;
     let fastPickFailed = false;
     if (fastPick) {
       console.log(`[LLMHelper] ⚡️ Fast Response Mode (Streaming): answering on ${fastPick.auto ? 'the Auto fast tier' : 'the Background Model'} (${fastPick.modelId})`);
@@ -13548,6 +13578,7 @@ let isMultimodal = !!(imagePaths?.length);
         this.noteFastPickFailure(fastPick, e);
         fastPickFailed = true;
         lastProviderError = e;
+        firstError ??= e;
         this.noteAiFailed(abortSignal, e);
         console.warn("[LLMHelper] Background Model fast answer failed, falling back:", e?.message);
       }
@@ -13968,7 +13999,8 @@ let isMultimodal = !!(imagePaths?.length);
           this._groqLocalDisabled = true;
           console.warn('[LLMHelper] Local Groq key rejected (401) — disabling local Groq for the rest of this session.');
         }
-        lastProviderError = e;
+        lastProviderError = selectedError = e;
+        firstError ??= e;
         this.noteAiFailed(abortSignal, e);
         if (isOverCapacity) {
           console.warn('[LLMHelper] Groq over capacity (413/429), falling through to Natively/Gemini cascade:', msg.slice(0, 120));
@@ -14153,7 +14185,7 @@ let isMultimodal = !!(imagePaths?.length);
             // rethrowAfterCommit: the catch below assumed the engine throws when
             // the committed rung dies, but its default is a silent return — the
             // partial answer then read as complete (forensics 2026-11-13, F-ACC-01).
-            yield* this.trackCommit(runStreamingTextFallback(instrumented, this.textHealth, { ...DEFAULT_TEXT_FALLBACK_CONFIG, rethrowAfterCommit: true }, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)), onRungFailed: (_id, err) => this.noteAiFailed(abortSignal, err) }, abortSignal), commit);
+            yield* this.trackCommit(runStreamingTextFallback(instrumented, this.textHealth, { ...DEFAULT_TEXT_FALLBACK_CONFIG, rethrowAfterCommit: true }, { onRungOpen: (id) => this.noteAnsweringAi(abortSignal, id, this.textRungModel(id)), onRungFailed: (id, err) => { if (id === 'natively') selectedError ??= err; this.noteAiFailed(abortSignal, err); } }, abortSignal), commit);
             return;
           } catch (raceErr: any) {
             // runStreamingTextFallback is commit-point-safe INTERNALLY (it never
@@ -14172,6 +14204,7 @@ let isMultimodal = !!(imagePaths?.length);
               return;
             }
             lastProviderError = raceErr;
+            firstError ??= raceErr;
             console.warn('[LLMHelper] Text TTFT race exhausted, falling through to Gemini:', raceErr?.message);
             telemetryService.track({ name: 'provider_error', durationMs: Date.now() - raceStart, properties: { path: 'text', stage: 'race_exhausted', ...errorFields(raceErr) } });
             // Fall through to the Gemini block below as the final safety net.
@@ -14231,6 +14264,8 @@ let isMultimodal = !!(imagePaths?.length);
           return;
         }
         lastProviderError = e;
+        firstError ??= e;
+        if (this.isGeminiModel(this.currentModelId)) selectedError = e;
         console.warn('[LLMHelper] Gemini cascade failed pre-commit — falling through to next provider:', e?.message || e);
         // fall through to the Natively last-resort below
       }
@@ -14252,6 +14287,7 @@ let isMultimodal = !!(imagePaths?.length);
           return;
         }
         lastProviderError = e;
+        firstError ??= e;
         this.noteAiFailed(abortSignal, e);
         console.warn('[LLMHelper] Natively last-resort fallback failed:', e.message);
       }
@@ -14296,11 +14332,16 @@ let isMultimodal = !!(imagePaths?.length);
           return;
         }
         lastProviderError = e;
+        firstError ??= e;
         this.noteAiFailed(abortSignal, e);
         console.warn(`[LLMHelper] Configured custom last-resort failed: ${e?.message || e}`);
       }
     }
 
+    // As failureToTell: what a stand-in failed with is not the reason, nor is an address refused to it the one to approve.
+    const told = selectedError ?? firstError;
+    const standInIsOff = (lastProviderError as Error | null)?.name === 'ProviderDisabledError';
+    if (!standInIsOff || policyRefusal(told)) lastProviderError = told;
     throw this.exhaustedChainError(lastProviderError);
   }
 
@@ -16874,6 +16915,22 @@ let isMultimodal = !!(imagePaths?.length);
     return out;
   }
 
+  /**
+   * What to tell the user when nobody in a chain of AIs answers: what the selected model failed with, or the first one
+   * asked when the selected model has no part in the chain. Somebody else's failure may be that the network policy
+   * refused their address, and that is not the one to approve: they would get what the user wrote to another company.
+   */
+  private failureToTell(rungs: string[]): { error?: unknown; note(rung: string, error: unknown): void } {
+    let label = '';
+    try { label = RUNG_LABEL[this.getDirectAssistSelection().provider]; } catch { /* none is selected */ }
+    const isSelected = (rung: string) => rung === 'Selected model' || (label !== '' && rung.startsWith(label));
+    const takesPart = rungs.some(isSelected);
+    const told: { error?: unknown; note(rung: string, error: unknown): void } = {
+      note: (rung, error) => { if (!takesPart || isSelected(rung)) told.error ??= error; },
+    };
+    return told;
+  }
+
   public getDirectAssistSelection(): DirectAssistSelection {
     let provider: DirectAssistProvider;
     let model: string;
@@ -18747,8 +18804,7 @@ let isMultimodal = !!(imagePaths?.length);
       : `${r.name} (${r.limits ? `${r.limits.input}/${r.limits.output}` : 'limits unknown'}${!qualifiesForNotes(r.limits) ? ', last resort' : r.demoted ? ', failed recently' : ''})`).join(' → ') || 'none'}`);
     const nativelyAt = nativelyRung ? plan.indexOf(nativelyRung) : -1;
     const startedAt = Date.now();
-    // What the selected model failed with, or else the first one asked.
-    let cause: unknown = undefined;
+    const told = this.failureToTell(plan.map((rung) => rung.name));
     for (let i = 0; i < plan.length; i++) {
       const rung = plan[i];
       const aheadOfNatively = nativelyAt > i;
@@ -18767,10 +18823,10 @@ let isMultimodal = !!(imagePaths?.length);
       if (rung !== nativelyRung && qualifiesForNotes(rung.limits) && isNotesProviderFailure(notesRungError)) {
         this.notesFailures().set(rung.name, Date.now());
       }
-      if (i === 0 || rung.name === selectedCall?.name) cause = notesRungError;
+      told.note(rung.name, notesRungError);
     }
 
-    throw Object.assign(new Error("Failed to generate summary after all fallback attempts."), { cause });
+    throw Object.assign(new Error("Failed to generate summary after all fallback attempts."), { cause: told.error });
   }
 
   public async switchToOllama(model?: string, url?: string): Promise<void> {

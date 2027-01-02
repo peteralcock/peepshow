@@ -31,8 +31,9 @@ const { renderDigitsPng } = require(dist('llm/visionTestImage.js'));
  * `models` null: a server that has no list of them.
  * `cloud`: the names among them that Ollama runs on its own servers, which /api/tags says with `remote_host`.
  * `checkMs`: how long it takes to say which models it has, and what each can do.
+ * `chatError`: what it answers to every chat in place of a reply, with HTTP 500.
  */
-export function fakeOllama(models, { reply = 'local model reply', holdChat = false, showFails = false, cloud = [], checkMs = 0 } = {}) {
+export function fakeOllama(models, { reply = 'local model reply', holdChat = false, showFails = false, cloud = [], checkMs = 0, chatError = '' } = {}) {
   const requests = [];
   const open = new Set();
   let busy = null;            // a held chat: like a real daemon, the next chat waits until this one ends
@@ -59,6 +60,7 @@ export function fakeOllama(models, { reply = 'local model reply', holdChat = fal
         return res.end(JSON.stringify(reads === null ? {} : { capabilities: reads ? ['completion', 'vision'] : ['completion'] }));
       }
       if (req.url === '/api/chat') {
+        if (chatError) { res.writeHead(500, { 'content-type': 'application/json' }); return res.end(JSON.stringify({ error: chatError })); }
         if (typeof holdChat === 'function' ? holdChat(body) : holdChat) {            // accepted, never answered
           open.add(res); busy = res;
           res.on('close', () => { if (busy === res) busy = null; for (const run of waiting.splice(0)) run(); });

@@ -16,6 +16,7 @@ const REASONS = [
   "Peepshow's network policy blocked https://api.openai.com. To use it, add it to PEEPSHOW_ALLOWED_ORIGINS in .env and restart Peepshow.",
   'The selected local model did not answer: Ollama is switched off in Settings > AI Providers. Switch it on again, or pick another model there.',
   'Failed to connect to Ollama: fetch failed. Make sure Ollama is running on http://localhost:11434',
+  'Ollama answered with an error (HTTP 500): model requires more system memory (8.4 GiB) than is available (5.1 GiB)',
 ];
 const OTHER = 'Cannot read properties of undefined';
 

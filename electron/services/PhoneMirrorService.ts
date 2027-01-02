@@ -608,7 +608,9 @@ export class PhoneMirrorService {
     if (this.droppedStreams.delete(streamId)) return;
     this.awaitingAnswers.delete(streamId);
     this.endLiveStream(streamId);
-    this.broadcast({ type: 'error', streamId, message: String(message || 'Stream error'), ...(opts.label ? { label: opts.label } : {}) });
+    // streamFallbackEngine's names for a silent AI. The overlay words them itself; the phone shows what it is sent.
+    const said = message === 'ttft-timeout' || message === 'empty-stream' ? 'the AI did not answer' : String(message || 'Stream error');
+    this.broadcast({ type: 'error', streamId, message: said, ...(opts.label ? { label: opts.label } : {}) });
   }
 
   /**

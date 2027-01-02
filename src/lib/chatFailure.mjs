@@ -229,6 +229,7 @@ export const PROVIDER_FAILURE_SENTENCE_STARTS = Object.freeze([
   "Peepshow's network policy blocked ",
   'The selected local model did not answer: ',
   'Failed to connect to Ollama: ',
+  'Ollama answered with an error',
   "I couldn't reach the AI provider",
   'The AI provider is rate-limiting requests right now.',
   'The AI provider is unreachable or overloaded right now',

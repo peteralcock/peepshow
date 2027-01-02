@@ -17,6 +17,7 @@ import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import dns from 'node:dns';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -56,8 +57,9 @@ const { policy } = require(path.join(repo, 'electron/security/installNodePolicy.
 const sentence = (origin) => policy.refusal(origin).message;
 
 const { LLMHelper } = compiled('LLMHelper.js');
-const { providerFailureUserMessage } = compiled('llm/providerErrorClassifier.js');
+const { errorBehind, providerFailureUserMessage } = compiled('llm/providerErrorClassifier.js');
 const { describeDirectAssistFailure, normalizeDirectAssistError } = compiled('direct-assist/errors.js');
+const { policyRefusal } = await import('../../../src/lib/policyRefusal.mjs');
 
 const KEY = 'sk-test-0000000000000000000000000000';
 // [provider, the selected model, its key's place among LLMHelper's arguments, the origin to approve]
@@ -71,12 +73,13 @@ const PROVIDERS = [
   ['a server of their own', 'mine', null, 'https://models.example'],
   ['one on their own network', 'mine', null, 'http://192.168.1.20:1234'],
 ];
+const server = (id, origin) => ({ id, name: 'Mine', multimodal: true, curlCommand: `curl ${origin}/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"{{TEXT}}"},{"type":"image_url","image_url":{"url":"data:image/png;base64,{{IMAGE_BASE64}}"}}]}]}'` });
 /** The AI client with one key, or with one server of the user's own. */
 function clientFor(model, place, origin) {
   const keys = []; keys[0] = undefined; keys[1] = false;
   if (place !== null) keys[place] = KEY;
   const ai = new LLMHelper(...keys);
-  ai.setModel(model, place !== null ? [] : [{ id: model, name: 'Mine', multimodal: true, curlCommand: `curl ${origin}/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"{{TEXT}}"},{"type":"image_url","image_url":{"url":"data:image/png;base64,{{IMAGE_BASE64}}"}}]}]}'` }]);
+  ai.setModel(model, place !== null ? [] : [server(model, origin)]);
   return ai;
 }
 const picture = path.join(home, 'picture.png');
@@ -109,6 +112,128 @@ describe('an AI provider that is not approved', { concurrency: true }, () => {
       assert.deepEqual(tried, [...new Set(tried)]);
     });
   }
+});
+
+// Once another provider's address is approved, the user's words go to a company
+// they did not select. So that address is never the one to name.
+describe('with more providers set up, it is the address of the selected model', { concurrency: true }, () => {
+  const GIVE = {
+    Natively: (ai) => ai.setNativelyKey('natively_sk_made_up'),
+    OpenRouter: (ai) => ai.setOpenrouterApiKey(KEY),
+    OpenCode: (ai) => ai.setOpencodeConfig(KEY, { 'gpt-5': { api: 'chat-completions', baseUrl: 'https://opencode.ai/inference/openai/v1', vision: true } }),
+  };
+  function clientWith(providers, model, servers = []) {
+    const keys = []; keys[1] = false;
+    for (const [name, , place] of PROVIDERS) if (place !== null && providers.includes(name)) keys[place] = KEY;
+    const ai = new LLMHelper(...keys);
+    for (const [name, give] of Object.entries(GIVE)) if (providers.includes(name)) give(ai);
+    ai.setModel(model, servers);
+    return ai;
+  }
+  const all = async (stream) => { let answer = ''; for await (const token of stream) answer += token; return answer; };
+  /** What the user reads in each place. */
+  const PLACES = {
+    'a live question or button': (ai) => all(ai.streamChat('Say hello')).catch(providerFailureUserMessage),
+    'a question about a past meeting': (ai) => all(ai.streamChatWithGemini('What about the budget?', undefined, 'We spoke about the budget.')),
+    'a question about a picture': (ai) => all(ai.streamChat('What is on the screen?', [picture])),
+    'the notes of a meeting': (ai) => ai.generateMeetingSummary('Write notes.', 'Ann: hello. Ben: we ship on Friday.').catch(policyRefusal),
+  };
+  const mine = [server('mine', 'https://models.example')];
+  const SETUPS = [
+    // [selected, its model, its origin, the keys, servers of the user's own]
+    ['Gemini', 'gemini-3.8-flash', 'https://generativelanguage.googleapis.com', ['Gemini', 'Natively', 'OpenAI'], mine],
+    ['Groq', 'qwen/qwen3.8-27b', 'https://api.groq.com', ['Groq', 'Gemini', 'Natively'], mine],
+    ['OpenAI', 'gpt-5', 'https://api.openai.com', ['OpenAI', 'Natively', 'Gemini', 'Claude']],
+    ['Claude', 'claude-sonnet-4-6', 'https://api.anthropic.com', ['OpenAI', 'Claude', 'Gemini']],
+    ['OpenRouter', 'openrouter/qwen/qwen3.5-9b', 'https://openrouter.ai', ['OpenRouter', 'Gemini', 'OpenAI']],
+    ['OpenCode', 'opencode/gpt-5', 'https://opencode.ai', ['OpenCode', 'Gemini', 'OpenAI']],
+    ['Natively', 'natively', 'https://natively-disabled.invalid', ['Natively', 'Gemini', 'Groq']],
+    ['a server of their own', 'mine', 'https://models.example', ['OpenAI', 'Gemini', 'Natively'], mine],
+  ];
+  for (const [name, model, origin, keys, servers] of SETUPS) for (const [place, read] of Object.entries(PLACES)) {
+    test(`${name}: ${place}, three times in a row`, { timeout: 60_000 }, async () => {
+      const ai = clientWith(keys, model, servers);
+      for (let time = 1; time <= 3; time++) assert.equal(await read(ai), sentence(origin), `time ${time}`);
+    });
+  }
+
+  test('a picture that the selected model cannot read: it is the one that was asked for it', { timeout: 60_000 }, async () => {
+    const ai = clientWith(['DeepSeek', 'Gemini'], 'deepseek-v4-pro');
+    for (let time = 1; time <= 2; time++) assert.equal(await PLACES['a question about a picture'](ai), sentence('https://generativelanguage.googleapis.com'), `time ${time}`);
+  });
+
+  for (const [place, read] of Object.entries(PLACES)) {
+    test(`the selected model has no key: ${place} names the one that was asked first`, { timeout: 60_000 }, async () => {
+      const ai = clientWith(['Gemini'], 'gpt-5', mine);
+      for (let time = 1; time <= 2; time++) assert.equal(await read(ai), sentence('https://generativelanguage.googleapis.com'), `time ${time}`);
+    });
+  }
+
+  // A stand-in that is not approved, or that cannot answer either, is not the reason.
+  for (const [name, model, variable, keys, standIn] of [
+    ['OpenAI', 'gpt-5.5', 'OPENAI_BASE_URL', ['OpenAI', 'Gemini'], 'Gemini, which is not approved'],
+    ['Groq', 'qwen/qwen3.8-27b', 'GROQ_BASE_URL', ['Groq'], 'a server of their own that has no such model'],
+  ]) {
+    test(`${name} rejects the key, and after it comes ${standIn}: a live question or button says what ${name} said`, { timeout: 60_000 }, async () => {
+      const answering = async (status, message, code) => {
+        const local = http.createServer((request, response) => request.resume().on('end', () => response.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message, code } }))));
+        await new Promise((ready) => local.listen(0, '127.0.0.1', ready));
+        return Object.assign(local, { url: `http://127.0.0.1:${local.address().port}` });
+      };
+      const rejects = await answering(401, 'Incorrect API key provided', 'invalid_api_key');
+      const without = await answering(404, 'model "m" not found, try pulling it first');
+      try {
+        process.env[variable] = `${rejects.url}/v1`;
+        const ai = clientWith(keys, model, [server('mine', without.url)]);
+        delete process.env[variable];
+        const error = await all(ai.streamChat('Say hello')).then((answer) => assert.fail(`it answered: ${answer}`), (thrown) => thrown);
+        assert.match(errorBehind(error).message, /Incorrect API key provided/);
+        assert.match(providerFailureUserMessage(error), /looks like an API key or permission issue/);
+      } finally { for (const local of [rejects, without]) { local.closeAllConnections(); local.close(); } }
+    });
+  }
+
+  // Approved here, and then not reached: there is no network.
+  const APPROVED = 'https://www.googleapis.com';
+  for (const [name, model, variable, keys, servers] of [
+    ['Gemini', 'gemini-3.8-flash', 'GOOGLE_GEMINI_BASE_URL', ['Gemini', 'Natively', 'OpenAI'], mine],
+    ['Groq', 'qwen/qwen3.8-27b', 'GROQ_BASE_URL', ['Groq', 'Gemini', 'Natively'], mine],
+    ['a server of their own', 'mine', null, ['OpenAI', 'Gemini', 'Natively'], [server('mine', APPROVED)]],
+  ]) for (const [place, read] of Object.entries(PLACES)) {
+    if (name === 'Gemini' && place === 'the notes of a meeting') continue; // it waits for half a minute between its tries
+    test(`${name}, approved but not reached: ${place} names none`, { timeout: 60_000 }, async () => {
+      if (variable) process.env[variable] = APPROVED;
+      const ai = clientWith(keys, model, servers);
+      if (variable) delete process.env[variable];
+      for (let time = 1; time <= 2; time++) assert.equal(policyRefusal(await read(ai)), null, `time ${time}`);
+    });
+  }
+});
+
+test('once the address of a server is corrected, the new one is asked at once', { timeout: 60_000 }, async () => {
+  const local = http.createServer((request, response) => {
+    let body = ''; request.on('data', (part) => { body += part; }).on('end', () => {
+      if (!body) response.end('{"data":[]}'); // its list of models
+      else if (JSON.parse(body).stream) response.end('data: {"choices":[{"delta":{"content":"Hello."}}]}\n\ndata: [DONE]\n\n');
+      else response.end('{"choices":[{"message":{"content":"Hello."}}]}');
+    });
+  });
+  await new Promise((ready) => local.listen(0, '127.0.0.1', ready));
+  const [wrong, right] = ['http://192.168.1.20:1234', `http://127.0.0.1:${local.address().port}`];
+  const ask = async (ai) => { let answer = ''; for await (const token of ai.streamChat('Say hello')) answer += token; return answer; };
+  try {
+    for (const [name, model, save] of [
+      ['a server of their own', 'mine', (ai, origin) => ai.setOwnServers([server('mine', origin)])],
+      ['9Router', 'ninerouter/openai/gpt-5', (ai, origin) => ai.setNinerouterConfig('', `${origin}/v1`)],
+    ]) {
+      const ai = new LLMHelper();
+      save(ai, wrong);
+      ai.setModel(model, [server('mine', wrong)]);
+      for (let time = 1; time <= 2; time++) assert.equal(await ask(ai).catch(providerFailureUserMessage), sentence(wrong), name);
+      save(ai, right);
+      assert.equal(await ask(ai).catch(providerFailureUserMessage), 'Hello.', name);
+    }
+  } finally { local.closeAllConnections(); local.close(); }
 });
 
 test('a picture that only a server of their own may read says so too', { timeout: 30_000 }, async () => {
@@ -212,4 +337,4 @@ test('main puts it into the errors it sends to a window', () => {
   assert.match(ipc, /send\('gemini-stream-error', errorText\(err\)/, 'the phone');
 });
 
-test('nothing was looked up', () => assert.deepEqual(asked, []));
+test('nobody was looked up but the approved one', () => assert.deepEqual([...new Set(asked)], ['www.googleapis.com']));

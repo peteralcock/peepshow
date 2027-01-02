@@ -146,15 +146,15 @@ export function isProvidersExhaustedError(err: unknown): boolean {
 }
 
 /**
- * What really failed. "All configured AI providers failed" and "not calling it again for 20s" only
- * say that something did; the error inside says that the key was rejected, the trial is over or
- * there is no network.
+ * What really failed. "All configured AI providers failed", "All vision providers failed: …" (any chain's, its
+ * first failure kept as firstProviderError) and "not calling it again for 20s" only say that something did; the
+ * error inside says that the key was rejected, the trial is over or there is no network.
  */
 export function errorBehind(err: unknown): unknown {
   let e = err;
   for (let i = 0; i < 4; i++) {
-    const { code, cause } = (e ?? {}) as { code?: unknown; cause?: { message?: unknown } };
-    if ((code !== PROVIDERS_EXHAUSTED_CODE && code !== PROVIDER_CIRCUIT_OPEN_CODE) || !cause?.message) break;
+    const { code, cause, firstProviderError } = (e ?? {}) as { code?: unknown; cause?: { message?: unknown }; firstProviderError?: unknown };
+    if ((code !== PROVIDERS_EXHAUSTED_CODE && code !== PROVIDER_CIRCUIT_OPEN_CODE && !firstProviderError) || !cause?.message) break;
     e = cause;
   }
   return e;

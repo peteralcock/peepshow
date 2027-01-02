@@ -11,8 +11,10 @@ import { loadHandlers, sleep, stub } from './ipcHandlersHarness.mjs';
 const PARTS = ['It caps how many requests a client may send in a time window. ', 'A token bucket is the usual choice. ', 'Each request takes one token. ', 'Tokens refill at a fixed rate. ', 'When the bucket is empty the request waits. ', 'Keep the counters in Redis. '];
 /** An AI that writes a sentence every 25 ms and, like LLMHelper, ends by returning when it is stopped. */
 let firstWordAfter = 0;
+let failsWith = null;
 const slow = (signal) => (async function* () {
   await sleep(firstWordAfter);
+  if (failsWith) throw new Error(failsWith);
   for (const part of PARTS) { await sleep(25); if (signal?.aborted) return; yield part; }
 })();
 const signalIn = (args) => args.find((a) => a && typeof a === 'object' && 'aborted' in a);
@@ -44,7 +46,7 @@ const ofType = (type) => toPhone.filter((e) => e.type === type);
 const words = async (n) => { for (let i = 0; i < 200 && ofType('token').length < n; i++) await sleep(5); assert.ok(ofType('token').length >= n, 'the answer is being written'); };
 let sender = 60;
 const ask = (text) => { const w = h.windowOf(++sender); return { w, done: w.invoke('gemini-chat-stream', text, undefined, undefined, { surface: 'live' }) }; };
-beforeEach(() => { toPhone.length = 0; firstWordAfter = 0; });
+beforeEach(() => { toPhone.length = 0; firstWordAfter = 0; failsWith = null; });
 
 for (const [name, flag] of [['the usual path', '1'], ['the older path', '0']]) {
   test(`${name}: Stop on the desktop ends the phone's card with the words it has`, async () => {
@@ -70,6 +72,14 @@ for (const [name, flag] of [['the usual path', '1'], ['the older path', '0']]) {
     await done;
     assert.equal(ofType('discard').length, 1);
     assert.equal(ofType('done').length, 0);
+  });
+
+  // LLMHelper's own words for it (streamFallbackEngine.ts), which the overlay sorts into a notice.
+  for (const marker of ['ttft-timeout', 'empty-stream']) test(`${name}: an AI that did not answer (${marker}) is told in words`, async () => {
+    process.env.NATIVELY_CONTEXT_INTELLIGENCE_V3 = flag;
+    failsWith = marker;
+    await ask('What is a circuit breaker?').done;
+    assert.deepEqual(ofType('error').map((e) => e.message), ['the AI did not answer']);
   });
 
   test(`${name}: an answer that finishes is ended once`, async () => {
