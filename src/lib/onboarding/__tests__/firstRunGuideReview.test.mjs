@@ -94,7 +94,7 @@ test('the local trial decides step 1: expired → used up, claimed with no token
   assert.equal(trialEventFromLocal({ hasToken: false, trialClaimed: true, expired: true }), 'trial_out');
   assert.equal(trialEventFromLocal({ hasToken: false, trialClaimed: true }), 'trial_unavailable');
   assert.equal(trialEventFromLocal({ hasToken: true, trialClaimed: true }), null);
-  assert.equal(trialEventFromLocal({ hasToken: false, trialClaimed: false }), null, 'a new device: the trial starts with the meeting');
+  assert.equal(trialEventFromLocal({ hasToken: false, trialClaimed: false }), 'trial_unavailable', 'a new device too: Peepshow has no trial');
   assert.equal(trialEventFromLocal(undefined), null);
 });
 

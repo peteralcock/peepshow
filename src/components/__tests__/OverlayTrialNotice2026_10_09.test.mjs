@@ -331,7 +331,7 @@ test('the Home trial card is gone', () => {
   assert.ok(read('src/lib/funnel/funnelCatalog.mjs').includes("'trial_promo'"));
 });
 
-test('the welcome screen says it before any meeting', () => {
+test('the welcome screen says before any meeting what answers it: Peepshow has no trial', () => {
   const welcome = read('src/components/onboarding/WelcomeScreen.tsx');
-  assert.ok(welcome.includes("{tr('Your 30 free minutes start with your first meeting. No card needed.')}"));
+  assert.ok(welcome.includes("{tr('Add your own AI key, or use a model on this computer.')}"));
 });

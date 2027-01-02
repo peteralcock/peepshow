@@ -15,6 +15,8 @@
  * changes nothing, so callers can skip the write and the broadcast.
  */
 
+import { TRIAL_OFFERED } from '../vendorServer.mjs';
+
 export const GUIDE_RESUME_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Brand-new users only: the first three launches, with no AI key of their own. */
@@ -268,7 +270,7 @@ export function planStepTitle({ variant, remainingMs, expired }) {
 export function trialEventFromLocal(local) {
   if (!local || typeof local !== 'object') return null;
   if (local.expired) return 'trial_out';
-  if (local.trialClaimed && !local.hasToken) return 'trial_unavailable';
+  if ((local.trialClaimed || !TRIAL_OFFERED) && !local.hasToken) return 'trial_unavailable';
   return null;
 }
 
@@ -276,9 +278,11 @@ export function trialEventFromLocal(local) {
  * What covers the first meeting, for step 1's line: a running trial, else a
  * paid Natively key. A fresh install has neither yet: its trial starts with
  * the meeting. Never promise a trial a paid user does not have (2026-11-15).
+ * With no trial on offer, 'own': the user's own AI runs it.
  */
 export function startCoverage({ trial, hasNativelyKey } = {}) {
   const trialRunning = !!trial && !!trial.hasToken && !trial.expired;
   if (trialRunning) return 'trial';
-  return hasNativelyKey ? 'plan' : 'trial';
+  if (hasNativelyKey) return 'plan';
+  return TRIAL_OFFERED ? 'trial' : 'own';
 }

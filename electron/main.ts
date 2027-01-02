@@ -3722,7 +3722,7 @@ export class AppState {
   public canAutoUpdate(): boolean { return false; }
 
   public async checkForUpdates(): Promise<void> {
-    this.broadcast('update-error', 'Automatic and upstream updates are disabled in Peepshow. Install an audited build manually.');
+    this.broadcast('update-error', 'Peepshow does not update itself: an official update would replace it with Natively. For a newer version, pull the source and build it again.');
   }
 
   public async downloadUpdate(): Promise<void> {

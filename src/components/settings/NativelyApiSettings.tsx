@@ -26,6 +26,7 @@ import { getMeetingInterfaceTheme, type MeetingInterfaceTheme } from '../../lib/
 import { BEAT, EASE_ENTER, EASE_LEAVE, INK, SETTLE } from '../../lib/plansMotion';
 import { Presence, SettingsMotionReady, SwapLabel } from './SettingsRow';
 import { isTrialClaimedLocally, markTrialClaimedLocally } from '../../lib/trialCampaign.mjs';
+import { TRIAL_OFFERED } from '../../lib/vendorServer.mjs';
 import { trialRefusal } from '../../lib/trial/trialStart.mjs';
 import { CHECKOUT_URLS, ONE_TIME_URLS } from '../../config/urls';
 import { oneTimeLinkLabel } from '../../lib/wechatCheckout.mjs';
@@ -1319,8 +1320,8 @@ export const NativelyApiSettings: React.FC<NativelyApiSettingsProps> = ({ initia
   const trialClaimed =
     trialState?.expired === true || isTrialClaimedLocally(localStorage);
   const trialOfferSettled =
-    !isSaved && (!trialState || (trialState.expired && !trialState.active)) && !trialClaimed;
-  const showTrialOffer = trialSettling ? trialOfferLastSettled && !isSaved && !trialClaimed : trialOfferSettled;
+    TRIAL_OFFERED && !isSaved && (!trialState || (trialState.expired && !trialState.active)) && !trialClaimed;
+  const showTrialOffer = TRIAL_OFFERED && (trialSettling ? trialOfferLastSettled && !isSaved && !trialClaimed : trialOfferSettled);
   useEffect(() => {
     if (!trialSettling) trialOfferLastSettled = trialOfferSettled;
   }, [trialSettling, trialOfferSettled]);

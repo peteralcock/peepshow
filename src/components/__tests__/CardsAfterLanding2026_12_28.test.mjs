@@ -37,7 +37,7 @@ test('home counts as landed from the moment the entrance has ended, by a timer',
 });
 
 test('the card scheduler starts after the landing, with a moment to see the launcher', () => {
-  const effect = effectWith('orch.start([...STAGES, QUIET_WINDOW_STAGE])');
+  const effect = effectWith('orch.start([...LAUNCHER_STAGES, QUIET_WINDOW_STAGE])');
   assert.match(effect, /if \(!homeLanded\) return;/);
   assert.match(effect, /setTimeout\([^]*orch\.start\([^]*HOME_REST_MS\)/);
   assert.match(effect, /homeLanded\]\);$/);

@@ -56,7 +56,7 @@ export const LauncherGuide: React.FC<Props> = ({ onOpenSettings, onOpenMeeting, 
   // the automatic start failed. Step 1 must not promise one; go to the plans
   // step. Asked of main each time, not read from a cache that may not be filled yet.
   // Step 1's line says what covers the meeting: a running trial, else a paid key.
-  const [coverage, setCoverage] = useState<'trial' | 'plan'>('trial');
+  const [coverage, setCoverage] = useState<'trial' | 'plan' | 'own'>('own');
   useEffect(() => {
     if (step !== 'start') return;
     let alive = true;
@@ -147,7 +147,9 @@ export const LauncherGuide: React.FC<Props> = ({ onOpenSettings, onOpenMeeting, 
         width={330}
         stepId="start"
         title={tr('Start your first meeting.')}
-        body={coverage === 'plan'
+        body={coverage === 'own'
+          ? tr('Start now: the Natively demo plays in your browser so you can watch it work.')
+          : coverage === 'plan'
           ? tr('Your plan covers it. Start now: the Natively demo plays in your browser so you can watch it work.')
           : tr('Your free trial covers it. Start now: the Natively demo plays in your browser so you can watch it work.')}
         waiting={tr('Waiting for you')}

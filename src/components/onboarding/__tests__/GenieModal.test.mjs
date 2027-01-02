@@ -473,10 +473,10 @@ test('the popups no longer cut live copies at all', () => {
 });
 
 test('pictures never go through an image URL: the launcher CSP blocks blob: images', () => {
-  // index.html: img-src 'self' data: https:. A blob: picture decoded in the
+  // index.html: img-src 'self' data:. A blob: picture decoded in the
   // CSP-less harness and failed every capture in the app.
   const html = read('../index.html');
-  assert.ok(/img-src 'self' data: https:/.test(html));
+  assert.ok(/img-src 'self' data:;/.test(html));
   assert.ok(!/createObjectURL|revokeObjectURL|url\("\$\{/.test(snaps + hook), 'no blob or url() pictures');
   assert.ok(snaps.includes("const bitmap = await createImageBitmap(new Blob([png as BlobPart], { type: 'image/png' }));"));
   assert.ok(hook.includes("band.appendChild(pictureSlice(snap, r0, h, height, radius));"), 'strips are canvases');

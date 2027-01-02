@@ -1214,27 +1214,9 @@ export class CredentialsManager {
     }
 
     public getSttProvider(): 'none' | 'google' | 'groq' | 'openai' | 'deepgram' | 'elevenlabs' | 'azure' | 'ibmwatson' | 'soniox' | 'qwen' | 'nvidia_nim' | 'natively' | 'local-whisper' | 'apple-speech' {
-        const provider = this.credentials.sttProvider || 'none';
-        // Self-heal: if provider is 'none' but a Natively key exists, the user is in a
-        // broken state (key cleared then re-entered via a path that skipped auto-promote,
-        // or credentials restored from backup). Silently restore to 'natively' so STT works.
-        if (provider === 'none' && this.credentials.nativelyApiKey) {
-            // The in-memory heal is safe and useful even when the store is
-            // degraded (STT works this session), so it is NOT gated. Only the
-            // PERSIST is skipped — writing would either be refused anyway or,
-            // worse, log a success the disk never saw. Deliberately not routed
-            // through refuseWriteWhileDegraded(): this is a derived value, not
-            // a user edit, so there is nothing to report and nothing lost.
-            this.credentials.sttProvider = 'natively';
-            if (this.keyringUnreadable) {
-                console.log('[CredentialsManager] Self-healed sttProvider in memory only (credential store is degraded)');
-            } else {
-                this.saveCredentials();
-                console.log('[CredentialsManager] Self-healed sttProvider: none→natively (Natively key present)');
-            }
-            return 'natively';
-        }
-        return provider;
+        // The official app turns 'none' into 'natively' beside a stored Natively key. Its speech
+        // server is always refused in Peepshow, so that would only keep speech-to-text from being off.
+        return this.credentials.sttProvider || 'none';
     }
 
     public getNvidiaNimSttModel(): string { return this.credentials.nvidiaNimSttModel || 'nemotron-asr-streaming'; }

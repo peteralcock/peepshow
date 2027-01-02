@@ -8,6 +8,7 @@
 // Pure and platform-free, so every branch is testable; applied in one place in
 // the main process (the meeting-start hook in ipcHandlers.ts).
 
+import { TRIAL_OFFERED } from '../vendorServer.mjs';
 import { classifyTrialStart, startTrialWithRetry } from './trialStart.mjs';
 
 /**
@@ -26,7 +27,7 @@ import { classifyTrialStart, startTrialWithRetry } from './trialStart.mjs';
  *           trialClaimed?: boolean, hasTrialToken?: boolean, credentialsReadable?: boolean } | null | undefined} s
  * @returns {boolean}
  */
-export function shouldAutoStartTrial(_s) { return false; }
+export function shouldAutoStartTrial(_s) { return TRIAL_OFFERED; }
 
 /**
  * A trial:start reply, as the automatic start reads it. The card's reading

@@ -2,6 +2,8 @@
 // stands, and stops when the page is left. But left while the trial was still being started
 // (or looked up, right after opening), the page set that timer after it had cleaned up. Nobody
 // could stop it any more: it went on asking until the app was quit.
+// Peepshow starts no trial (src/lib/vendorServer.mjs), so only one that the official app left
+// in the profile both share gets here.
 import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { loadReal } from '../../__tests__/mountRealFixture.mjs';
@@ -23,19 +25,17 @@ beforeEach(() => {
 });
 afterEach(() => { Object.assign(globalThis, real); });
 
-/** The page, with main's answers to "is there a trial" and "start one" held back until the test gives them. */
-async function openPage({ hasTrial }) {
+/** The page, with main's answer to "is there a trial" held back until the test gives it. */
+async function openPage() {
   const held = {};
   const app = await loadReal(`export { NativelyApiSettings } from './src/components/settings/NativelyApiSettings';`, { api: {
     getStoredCredentials: async () => ({}),
-    getLocalTrial: () => (hasTrial ? new Promise((answer) => { held.lookUp = () => answer({ hasToken: true, expired: false, expiresAt: TRIAL.expires_at, startedAt: TRIAL.started_at }); }) : Promise.resolve({ hasToken: false })),
-    startTrial: () => new Promise((answer) => { held.start = () => answer({ ok: true, expired: false, ...TRIAL }); }),
+    getLocalTrial: () => new Promise((answer) => { held.lookUp = () => answer({ hasToken: true, expired: false, expiresAt: TRIAL.expires_at, startedAt: TRIAL.started_at }); }),
     getTrialStatus: async () => ({ ok: true, expired: false, ...TRIAL }),
   } });
   const page = await app.mount(app.NativelyApiSettings, {});
   await app.settle(100);
   return { app, page, held,
-    pressStart: () => app.click(app.body.querySelectorAll('button').find((b) => /Start free trial/.test(b.textContent)), 60),
     /** How often the server is asked when every slow timer ticks once. */
     async tick() {
       const before = app.callsTo('getTrialStatus').length;
@@ -44,17 +44,8 @@ async function openPage({ hasTrial }) {
     } };
 }
 
-test('a page that is left while the trial is being started asks nothing afterwards', async () => {
-  const { app, page, held, pressStart, tick } = await openPage({ hasTrial: false });
-  await pressStart();
-  await page.unmount();
-  held.start();
-  await app.settle(60);
-  assert.equal(await tick(), 0);
-});
-
-test('nor one that is left while the trial is being looked up', async () => {
-  const { app, page, held, tick } = await openPage({ hasTrial: true });
+test('a page that is left while the trial is being looked up asks nothing afterwards', async () => {
+  const { app, page, held, tick } = await openPage();
   await page.unmount();
   held.lookUp();
   await app.settle(60);
@@ -62,13 +53,10 @@ test('nor one that is left while the trial is being looked up', async () => {
 });
 
 test('a page that stays open asks once per tick, until it is left', async () => {
-  for (const hasTrial of [false, true]) {
-    const { app, page, held, pressStart, tick } = await openPage({ hasTrial });
-    if (!hasTrial) await pressStart();
-    (held.lookUp ?? held.start)();
-    await app.settle(60);
-    assert.equal(await tick(), 1);
-    await page.unmount();
-    assert.equal(await tick(), 0);
-  }
+  const { app, page, held, tick } = await openPage();
+  held.lookUp();
+  await app.settle(60);
+  assert.equal(await tick(), 1);
+  await page.unmount();
+  assert.equal(await tick(), 0);
 });

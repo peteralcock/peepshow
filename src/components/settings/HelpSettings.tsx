@@ -923,7 +923,8 @@ const HelpPane: React.FC<{
                     </p>
                     <p>
                         It uses tools already on this computer: {facts.pythonCommand}, node, g++, javac and java, go, and sqlite3.
-                        {facts.sqliteBundled ? '' : " sqlite3 doesn't come with Windows."} A language without its tool is skipped.
+                        {facts.sqliteBundled ? '' : " sqlite3 doesn't come with Windows."} A language without its tool is skipped. The code runs as you do: it can reach your files
+                        and the network.
                     </p>
                 </>
             ),

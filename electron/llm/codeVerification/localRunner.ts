@@ -1,7 +1,9 @@
 // electron/llm/codeVerification/localRunner.ts
 //
-// Sandboxed LOCAL execution of model-generated code (Python/JS). Model code is
-// UNTRUSTED, so each case runs in a short-lived subprocess with hard limits:
+// LOCAL execution of model-generated code (Python/JS). Model code is UNTRUSTED,
+// so each case runs in a short-lived subprocess with hard limits. They are no
+// sandbox: the code runs as the user, and can read their files and use the
+// network, which the outbound policy does not see (the switch says so).
 //   - fresh OS process (never eval/vm in-process — those share Electron's heap)
 //   - 3s wall-clock timeout -> SIGKILL (catches infinite loops)
 //   - scrubbed env (no API keys; only the test case + minimal PATH), stdin closed

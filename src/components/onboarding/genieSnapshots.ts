@@ -26,7 +26,7 @@
 export interface GenieSnapshot {
   /**
    * The picture, decoded off the main thread and ready to draw. A bitmap, not
-   * an image URL: the launcher's CSP (img-src 'self' data: https:) blocks
+   * an image URL: the launcher's CSP (img-src 'self' data:) blocks
    * blob: images, and that silently failed every capture in the app while the
    * CSP-less harness worked. The genie draws it into canvases instead.
    */

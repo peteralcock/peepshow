@@ -819,6 +819,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
     const [isThemeDropdownOpen, setIsThemeDropdownOpen] = useState(false);
     const [isAiLangDropdownOpen, setIsAiLangDropdownOpen] = useState(false);
     const [updateStatus, setUpdateStatus] = useState<'idle' | 'checking' | 'available' | 'uptodate' | 'error'>('idle');
+    const [updateNote, setUpdateNote] = useState('');
     const themeDropdownRef = React.useRef<HTMLDivElement>(null);
     const aiLangDropdownRef = React.useRef<HTMLDivElement>(null);
     const [meetingInterfaceTheme, setMeetingInterfaceThemeState] = useState<MeetingInterfaceTheme>(getMeetingInterfaceTheme);
@@ -828,7 +829,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
 
     const [verboseLogging, setVerboseLogging] = useState(false);
     // On unless the user turned it off; the main process is the source of truth.
-    const [usageStatistics, setUsageStatistics] = useState(true);
     const [showVerboseToast, setShowVerboseToast] = useState(false);
     const verboseToastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
     const [exportingLogs, setExportingLogs] = useState(false);
@@ -899,7 +899,6 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
             window.electronAPI?.getOverlayMousePassthrough?.().then(setIsMousePassthrough).catch(() => { });
             window.electronAPI?.getDisguise?.().then(setDisguiseMode).catch(() => { });
             window.electronAPI?.getVerboseLogging?.().then(setVerboseLogging).catch(() => { });
-            window.electronAPI?.getUsageStatistics?.().then((v) => setUsageStatistics(v !== false)).catch(() => { });
             window.electronAPI?.getAmbientChatEnabled?.().then(setAmbientChatEnabled).catch(() => { });
             window.electronAPI?.getAutoAnswerEnabled?.().then(setAutoAnswerEnabled).catch(() => { });
             refreshAutoAnswerAccess();
@@ -2192,9 +2191,9 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                 setTimeout(() => setUpdateStatus('idle'), 3000);
             }),
             window.electronAPI.onUpdateError((err) => {
-                console.error('[Settings] Update error:', err);
-                setUpdateStatus('error');
-                setTimeout(() => setUpdateStatus('idle'), 3000);
+                // Peepshow does not update itself and says why (main.ts checkForUpdates): no failure.
+                setUpdateNote(err);
+                setUpdateStatus('idle');
             })
         ];
 
@@ -3153,6 +3152,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             <p className="text-xs text-text-secondary mt-0.5">
                                                                 {t('You are currently using Natively version')} {packageJson.version}
                                                             </p>
+                                                            {updateNote && <p role="status" className="text-xs text-text-secondary mt-0.5">{t(updateNote)}</p>}
                                                         </div>
                                                     </div>
                                                     <button
@@ -3369,7 +3369,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             </div>
                                                             <div>
                                                                 <h3 className="settings-title text-text-primary">{t('Verify coding answers')}</h3>
-                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Run generated code against test cases and self-correct')}</p>
+                                                                <p className="text-xs text-text-secondary mt-0.5">{t('Run generated code on this computer against test cases, and self-correct. The code can reach your files and the network.')}</p>
                                                             </div>
                                                         </div>
                                                         <SettingsToggle
@@ -3415,7 +3415,7 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                     </div>
 
                                                     {/* Usage statistics */}
-                                                    <div className="flex items-center justify-between px-4 py-3">
+                                                    <div className="flex items-center px-4 py-3">
                                                         <div className="flex items-center gap-4">
                                                             <div className="w-10 h-10 bg-bg-settings-tile rounded-lg border border-border-subtle text-text-primary flex items-center justify-center shrink-0">
                                                                 <Activity size={20} />
@@ -3423,26 +3423,10 @@ const SettingsOverlay: React.FC<SettingsOverlayProps> = ({
                                                             <div>
                                                                 <h3 className="settings-title text-text-primary">{t('Usage statistics')}</h3>
                                                                 <p className="text-xs text-text-secondary mt-0.5">
-                                                                    {t('Sends which features are used, how the app is set up, and errors. Never what you say, see or type.')}
+                                                                    {t('This build sends none. Diagnostics stay in a log on this computer.')}
                                                                 </p>
                                                             </div>
                                                         </div>
-                                                        <SettingsToggle
-                                                            checked={usageStatistics}
-                                                            label={t('Usage statistics')}
-                                                            onChange={() => {
-                                                                const newState = !usageStatistics;
-                                                                setUsageStatistics(newState);
-                                                                // A write the settings store refused did not change
-                                                                // anything: the switch goes back so it never shows
-                                                                // "off" while reports are still being sent.
-                                                                const revert = () => setUsageStatistics(!newState);
-                                                                const pending = window.electronAPI?.setUsageStatistics?.(newState);
-                                                                if (!pending) { revert(); return; }
-                                                                pending.then((r) => { if (!r?.success) revert(); }).catch(revert);
-                                                            }}
-                                                            className={usageStatistics ? 'bg-accent-primary border border-transparent' : 'bg-bg-toggle-switch border border-border-muted'}
-                                                        />
                                                     </div>
 
                                                     {/* Debug Logging */}

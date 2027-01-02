@@ -6,8 +6,9 @@ import { TRIAL_RETRY_DELAY_MS, startTrialWithRetry } from '../trialStart.mjs';
 
 const eligible = { meetingAi: 'none', hasRealNativelyKey: false, licensed: false, trialClaimed: false, hasTrialToken: false, credentialsReadable: true };
 
-test('a meeting with no AI, on a device that never had a trial, starts one', () => {
-  assert.equal(shouldAutoStartTrial(eligible), true);
+// The official app starts one here. Peepshow has none (noTrialHere2027_01_02).
+test('a meeting with no AI, on a device that never had a trial, starts none either', () => {
+  assert.equal(shouldAutoStartTrial(eligible), false);
 });
 
 for (const [why, change] of [

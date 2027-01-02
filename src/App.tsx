@@ -728,10 +728,10 @@ const App: React.FC = () => {
     // stageCatalog stays dynamic — it is a `.mjs`-only module with no other
     // importer, so the dynamic boundary is the only thing keeping it out of
     // the launcher's initial bundle.
-    const start = setTimeout(() => void import('./lib/onboarding/stageCatalog.ts').then(({ STAGES, QUIET_WINDOW_STAGE }) => {
+    const start = setTimeout(() => void import('./lib/onboarding/stageCatalog.ts').then(({ LAUNCHER_STAGES, QUIET_WINDOW_STAGE }) => {
       if (cancelled) return;
       const orch = getOrchestrator();
-      orch.start([...STAGES, QUIET_WINDOW_STAGE]);
+      orch.start([...LAUNCHER_STAGES, QUIET_WINDOW_STAGE]);
       stopFn = () => orch.stop();
       // DEV-only card overrides (?forceCard, ?forceAd, ?review=force,
       // ?extToaster=force): the card goes through the orchestrator, takes the

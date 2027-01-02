@@ -5,7 +5,7 @@ import {
     Github, Twitter, Linkedin, Instagram, Send, Star, Bug, Mail, Heart,
     LayoutGrid, Search, FileText, PlayCircle,
     HardDrive, Sliders, Lock, ArrowRight, Check, HandCoins,
-    MemoryStick, KeyRound, Feather, Gauge,
+    MemoryStick, KeyRound, Feather, Gauge, GitFork,
 } from 'lucide-react';
 import { ProfileIntelligenceIcon } from './ProfileIntelligenceIcon';
 import { AutoAnswerIcon } from './AutoAnswerIcon';
@@ -24,6 +24,7 @@ import { SETTINGS_BTN, SettingsRow, SettingsSectionHeading } from './settings/Se
 // The learn-more hover (.t-learn), shared with Plans' "Open" / "Email" actions.
 import './settings/HowItWorksRefund.css';
 import ReviewModal from './ReviewModal';
+import { REVIEWS_ACCEPTED } from '../lib/vendorServer.mjs';
 
 // Built from the AI Providers panel's `.aip-*` system (the same one Retrieval
 // adopts), so About reads as part of Settings rather than its own UI: aip-card
@@ -273,6 +274,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
     const reviewButtonRef = useRef<HTMLButtonElement | null>(null);
 
     useEffect(() => {
+        if (!REVIEWS_ACCEPTED) return;
         let live = true;
         // Answers after a network round trip (up to 8s offline), so the row
         // starts on "Write a review" and only then settles on "Sent".
@@ -480,7 +482,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
             {/* Where a review is written. Its own section, above the closing one:
                 the rows below it all leave the app (GitHub, Telegram, mail), and
                 this one does not. */}
-            <section>
+            {REVIEWS_ACCEPTED && <section>
                 <SettingsSectionHeading
                     title={t('Reviews')}
                     subtitle={t('Tell us how Natively is working for you.')}
@@ -510,7 +512,7 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
                         )}
                     />
                 </div>
-            </section>
+            </section>}
 
             {/* Community and the panel's own title are ONE closing section, at the
                 owner's request. They were two, which meant two headings and three row
@@ -528,6 +530,12 @@ export const AboutSection: React.FC<AboutSectionProps> = ({ onNavigate, onOpenMo
                     subtitle={t('Designed to be invisible, intelligent, and trusted.')}
                 />
                 <div className={ROW_GROUP}>
+                    {/* LICENSE section 6 gives the wording, and asks for it on this screen. */}
+                    <SettingsRow
+                        icon={<GitFork size={20} />}
+                        title="Peepshow"
+                        description="This project is based on Natively, originally developed by Natively AI Private Limited."
+                    />
                     <SettingsRow
                         /* The avatar FILLS the tile rather than sitting inside it:
                            rounded-[7px] is the tile's 8px radius less its 1px border,

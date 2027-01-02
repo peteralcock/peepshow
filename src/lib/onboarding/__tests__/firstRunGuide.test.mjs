@@ -204,6 +204,7 @@ test('step 1 says what covers the meeting: the running trial, else a paid key', 
   assert.equal(startCoverage({ trial: { hasToken: true, expired: false }, hasNativelyKey: true }), 'trial');
   assert.equal(startCoverage({ trial: { hasToken: true, expired: true }, hasNativelyKey: true }), 'plan');
   assert.equal(startCoverage({ trial: { hasToken: false, trialClaimed: true }, hasNativelyKey: true }), 'plan');
-  assert.equal(startCoverage({ trial: { hasToken: false }, hasNativelyKey: false }), 'trial');
-  assert.equal(startCoverage({ trial: null, hasNativelyKey: false }), 'trial');
+  // Peepshow has no trial to promise: the user's own AI runs it.
+  assert.equal(startCoverage({ trial: { hasToken: false }, hasNativelyKey: false }), 'own');
+  assert.equal(startCoverage({ trial: null, hasNativelyKey: false }), 'own');
 });

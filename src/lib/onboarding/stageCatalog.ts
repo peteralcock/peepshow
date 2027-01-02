@@ -16,6 +16,7 @@
  */
 
 import type { Ctx, StageConfig, ToasterId, UserState, Triggers } from './orchestrator';
+import { REVIEWS_ACCEPTED } from '../vendorServer.mjs';
 import { entryOf } from '../cards/cardPolicy.mjs';
 import { purchaseReasonEligible } from '../cards/purchaseReason.mjs';
 import { foundUsEligible, earliestSchedulerTime } from '../cards/foundUs.mjs';
@@ -371,6 +372,9 @@ export const STAGES: StageConfig[] = [
     customPredicate: (ctx) => purchaseReasonEligible({ ...ctx.userState, meetingActive: ctx.meetingActive }, Date.now()),
   },
 ];
+
+/** The ones this launcher shows. */
+export const LAUNCHER_STAGES: StageConfig[] = STAGES.filter((s) => REVIEWS_ACCEPTED || s.id !== 'review_prompt');
 
 // ─── Quiet window stage ───────────────────────────────────────────
 // Inserted dynamically after trial_promo dismisses. Resolves on 3 user turns

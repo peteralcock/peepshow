@@ -56,13 +56,22 @@ function read(now: number): { raw: unknown; state: GuideState } {
   return { raw, state: normalizeGuideState(raw, now) };
 }
 
+/**
+ * Peepshow has no trial, and a plan's key cannot be saved in it: wherever the
+ * walk would stop at Plans & Billing it goes on to the user's own keys, as the
+ * card's "Use my own keys" does.
+ */
+function pastPlans(state: GuideState, now: number): GuideState {
+  return state.status === 'active' && state.step === 'plans' ? reduceGuide(state, { type: 'own_keys' }, now) : state;
+}
+
 /** guide:get. The first read of this process lines a resumed guide up with
  *  the meeting state: a guide left on an in-meeting step by a quit or crash
  *  goes on to the notes step, since no stop event will ever come. */
 export function getGuideState(): GuideState {
   const now = Date.now();
   const { raw, state } = read(now);
-  const next = reconcileGuide(state, { meetingActive: deps.meetingActive(), atLaunch: !launchReconciled, surface: deps.meetingSurface?.() }, now);
+  const next = pastPlans(reconcileGuide(state, { meetingActive: deps.meetingActive(), atLaunch: !launchReconciled, surface: deps.meetingSurface?.() }, now), now);
   launchReconciled = true;
   if (next !== state) return save(state, next);
   if (raw && state.status !== (raw as { status?: unknown }).status) {
@@ -105,7 +114,7 @@ export function applyGuideEvent(event: GuideEvent | { type: 'surface_notepad' })
   // button that reads "Meeting ongoing".
   const next = event.type === 'restart' || event.type === 'plans_closed'
     ? reconcileGuide(reduced, { meetingActive: deps.meetingActive(), atLaunch: false, surface: deps.meetingSurface?.() }, now)
-    : reduced;
+    : pastPlans(reduced, now);
   // One line per real move, so a support log shows how the guide got where it is.
   if (next !== current) console.log(`[Guide] ${event.type}: ${current.step}/${current.status} -> ${next.step}/${next.status}`);
   const saved = save(current, next);

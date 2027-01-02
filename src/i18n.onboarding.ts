@@ -28,14 +28,12 @@ const ROWS: Record<string, Row> = {
     'O Natively acompanha tudo, responde à pergunta que está na sua frente e pode ficar oculto no compartilhamento de tela.',
   ],
   'Get started': ['Начать', '开始使用', '始める', 'Empezar', 'Começar'],
-  // The clock starts with the first meeting and runs for 30 minutes, across
-  // meetings: "includes" read as if the minutes belonged to that one meeting.
-  'Your 30 free minutes start with your first meeting. No card needed.': [
-    'Ваши 30 бесплатных минут начнутся с первой встречи. Карта не нужна.',
-    '30 分钟免费时长从你的第一次会议开始计时，无需绑卡。',
-    '30 分の無料時間は、最初のミーティングの開始とともに始まります。カードは不要です。',
-    'Tus 30 minutos gratis empiezan con tu primera reunión. Sin tarjeta.',
-    'Seus 30 minutos grátis começam com a sua primeira reunião. Sem precisar de cartão.',
+  'Add your own AI key, or use a model on this computer.': [
+    'Добавьте свой ключ ИИ или используйте модель на этом компьютере.',
+    '添加你自己的 AI 密钥，或使用本机上的模型。',
+    '自分の AI キーを追加するか、このコンピューター上のモデルを使います。',
+    'Añade tu propia clave de IA o usa un modelo en este ordenador.',
+    'Adicione sua própria chave de IA ou use um modelo neste computador.',
   ],
   'Watch a 9-minute demo': ['Смотреть 9-минутное демо', '观看 9 分钟演示', '9 分のデモを見る', 'Ver una demo de 9 minutos', 'Assistir a uma demonstração de 9 minutos'],
   'By continuing, you agree to our {terms} and {privacy}.': [
@@ -148,6 +146,7 @@ const ROWS: Record<string, Row> = {
   'Start your first meeting.': ['Начните свою первую встречу.', '开始你的第一场会议。', 'はじめての会議を開始しましょう。', 'Empieza tu primera reunión.', 'Inicie sua primeira reunião.'],
   // Step 1: the first meeting plays the demo film in the browser (Evin, 2026-11-15).
   'Your free trial covers it. Start now: the Natively demo plays in your browser so you can watch it work.': ['Бесплатный пробный период это покрывает. Начните сейчас: демо Natively откроется в браузере, и вы увидите, как он работает.', '免费试用已包含。现在就开始：Natively 演示会在浏览器中播放，让你看看它如何工作。', '無料トライアルで使えます。今すぐ開始すると、Natively のデモがブラウザで再生され、動く様子を見られます。', 'Tu prueba gratuita lo cubre. Empieza ahora: la demo de Natively se reproduce en tu navegador para que veas cómo funciona.', 'Seu período de teste grátis cobre isso. Comece agora: a demonstração do Natively é exibida no seu navegador para você ver como funciona.'],
+  'Start now: the Natively demo plays in your browser so you can watch it work.': ['Начните сейчас: демо Natively откроется в браузере, и вы увидите, как он работает.', '现在就开始：Natively 演示会在浏览器中播放，让你看看它如何工作。', '今すぐ開始すると、Natively のデモがブラウザで再生され、動く様子を見られます。', 'Empieza ahora: la demo de Natively se reproduce en tu navegador para que veas cómo funciona.', 'Comece agora: a demonstração do Natively é exibida no seu navegador para você ver como funciona.'],
   'Your plan covers it. Start now: the Natively demo plays in your browser so you can watch it work.': ['Ваш тариф это покрывает. Начните сейчас: демо Natively откроется в браузере, и вы увидите, как он работает.', '你的套餐已包含。现在就开始：Natively 演示会在浏览器中播放，让你看看它如何工作。', 'ご利用のプランで使えます。今すぐ開始すると、Natively のデモがブラウザで再生され、動く様子を見られます。', 'Tu plan lo cubre. Empieza ahora: la demo de Natively se reproduce en tu navegador para que veas cómo funciona.', 'Seu plano cobre isso. Comece agora: a demonstração do Natively é exibida no seu navegador para você ver como funciona.'],
   // The first meeting's Stop, locked for 30 s while the demo plays (TopPill, NotesWindow).
   // The film's autoplay was blocked: nothing heard 8 s in (OverlayGuide).
