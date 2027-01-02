@@ -90,6 +90,11 @@ export interface StreamRouteOptions {
    * Absent → legacy behavior, all of the above still applies.
    */
   v3Owned?: boolean;
+  /**
+   * The local model that began the answer which the app asks for again or corrects by itself (AnswerRef,
+   * LLMHelper.rememberAnswerCall; 2027-01-02): it is asked, whatever is selected by then. Absent → the selected model is.
+   */
+  heldWith?: string;
 }
 
 /**

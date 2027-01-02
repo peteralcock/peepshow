@@ -150,6 +150,14 @@ export class IntelligenceManager extends EventEmitter {
         return this.session.getMeetingMetadata();
     }
 
+    /**
+     * At the click on Stop: the local model that is selected, if one is. A cloud model may be picked while the last
+     * words are awaited, and the notes are still this one's. Written into the same object, as main.ts holds it.
+     */
+    keepMeetingModel(localModel: string | null): void {
+        if (localModel) this.session.setMeetingMetadata(Object.assign(this.session.getMeetingMetadata() ?? {}, { localModel }));
+    }
+
     addTranscript(segment: import('./SessionTracker').TranscriptSegment, skipRefinementCheck: boolean = false): void {
         if (skipRefinementCheck) {
             // Direct add without refinement detection

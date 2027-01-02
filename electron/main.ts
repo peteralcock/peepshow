@@ -9463,6 +9463,7 @@ export class AppState {
     const ragManager = this.ragManager;
     const llmHelper = this.processingHelper.getLLMHelper();
     const heldWith = llmHelper.localSelectionId();
+    this.intelligenceManager.keepMeetingModel(heldWith);
     let selected = false;
     // Once, and not over a model that was picked meanwhile.
     const selectActiveModel = () => {

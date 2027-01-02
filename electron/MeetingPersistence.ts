@@ -349,7 +349,7 @@ type ProcessMetadata = {
     resumeCarry?: ResumeCarry;
     /** A resumed meeting: the resumed part's own start and time (its lines are named; the saved part's keep their ids). */
     resumePart?: ResumePart;
-    /** A recovered meeting: the local model it was held with (notesModel). */
+    /** The local model the meeting was held with (notesModel). */
     localModel?: string;
 };
 
@@ -1268,7 +1268,7 @@ export class MeetingPersistence {
      * (held only in memory by callRoster, so it would be gone after a restart).
      */
     private captureRecoveryMeta(metadata: any, mode: { id: string; name: string; templateType: string } | null, startTime: number, durationMs: number): MeetingRecoveryMeta {
-        const localModel = this.selectedLocalModel();
+        const localModel = this.selectedLocalModel() ?? metadata?.localModel;
         const meta: MeetingRecoveryMeta = { startTime, durationMs, mode, ...(localModel ? { localModel } : {}) };
         if (metadata && typeof metadata === 'object') {
             if (typeof metadata.title === 'string') meta.title = metadata.title;

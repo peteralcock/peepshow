@@ -76,6 +76,8 @@ export interface WhatToAnswerRequestSnapshot {
   /** The surface that originated this request — always 'what_to_answer' for the
    *  live path (vs. 'manual' for the chat handler). */
   readonly surface: 'what_to_answer';
+  /** The local model that was shown the screenshots of this press (AnswerRef.heldWith): no other one is asked. */
+  readonly heldWith?: string;
   /** The generation id for this request. Stamped onto every emitted live token so
    *  the renderer can reject tokens from a superseded answer (#3). */
   readonly generationId: number;

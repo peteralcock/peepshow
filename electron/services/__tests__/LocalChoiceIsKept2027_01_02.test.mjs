@@ -130,6 +130,32 @@ describe('the chosen local model stays chosen', () => {
     }
   });
 
+  test('a server somewhere else, removed with nothing else set up: the next one that is added is used', async () => {
+    cm.setGeminiApiKey(''); cm.setOpenaiApiKey('');
+    await w.invoke('delete-custom-provider', MINE);
+    ai = new LLMHelper(undefined, false);
+    await w.invoke('set-default-model', THEIRS);
+    told.length = 0;
+    await w.invoke('delete-custom-provider', THEIRS);
+    assert.deepEqual(told, [cm.getDefaultModel()], 'the windows name the model that is selected now');
+    assert.equal(ai.selectionWorksAlone(), false);
+    assert.doesNotMatch(await answer().catch((error) => error.message), /local model|was removed/i);
+    await w.invoke('save-custom-provider', own(MINE, url));
+    assert.deepEqual([cm.getDefaultModel(), selected()], [MINE, { provider: 'custom', model: MINE }]);
+    assert.equal(await answer(), 'Answered on this computer.');
+  });
+
+  test('the same while another local model is picked in the overlay: that one stays', async () => {
+    cm.setGeminiApiKey(''); cm.setOpenaiApiKey('');
+    await w.invoke('delete-custom-provider', MINE);
+    await w.invoke('set-default-model', THEIRS);
+    await w.invoke('set-model', OLLAMA);
+    told.length = 0;
+    await w.invoke('delete-custom-provider', THEIRS);
+    assert.deepEqual([selected(), told], [ollama, []]);
+    assert.notEqual(cm.getDefaultModel(), THEIRS);
+  });
+
   test('picked in the overlay: a stored cloud model that is taken out is replaced, the pick is not', async () => {
     await w.invoke('set-default-model', 'gpt-5.5');
     await w.invoke('set-model', OLLAMA);

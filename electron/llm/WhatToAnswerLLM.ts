@@ -1236,6 +1236,7 @@ The user triggered this action with a coding problem on screen and NO new questi
             // turn (V3's system prompt + Context OS's user pack, V3's user
             // prompt discarded). Only set when _v3p actually rides this stream.
             const _wtaRoute = _v3p ? { ...wtaRouteOptions, v3Owned: true } : wtaRouteOptions;
+            const heldWith = requestSnapshot?.heldWith;
             require('./promptDebug').notePromptComposition({
                 surface: 'what_to_answer',
                 promptSource: _v3p ? 'v3' : (_v2TurnUser ? 'v2_turn' : (v2BasePrompt ? 'v2_base_v1_packet' : 'legacy_v1_packet')),
@@ -1263,7 +1264,7 @@ The user triggered this action with a coding problem on screen and NO new questi
             // what exposed it. Typing the tuple as the callee's own parameter list
             // fixes that and additionally checks arity and order against the real
             // signature — which an `as const` tuple silently did not.
-            const _wtaArgs: Parameters<LLMHelper['streamChat']> = [_wtaUserMessage, imagePaths, undefined, _wtaSystemPrompt, true, true, packetScopes, abortSignal, wtaThinkingBudget, _wtaRoute];
+            const _wtaArgs: Parameters<LLMHelper['streamChat']> = [_wtaUserMessage, imagePaths, undefined, _wtaSystemPrompt, true, true, packetScopes, abortSignal, wtaThinkingBudget, heldWith ? { ..._wtaRoute, heldWith } : _wtaRoute];
             // Hand this turn's fully-composed answer call to LLMHelper so the
             // post-answer repair passes can reuse it. Because positions 5 and 6
             // are both `true`, everything the answer knows — transcript,

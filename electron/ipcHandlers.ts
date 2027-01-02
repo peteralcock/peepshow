@@ -1021,6 +1021,9 @@ export function initializeIpcHandlers(appState: AppState): void {
    * there without a word. Such a pick ends with the meeting, and the default runs then.
    */
   const localModelRuns = (): boolean => appState.processingHelper?.getLLMHelper?.()?.selectionWorksAlone?.() === true;
+  /** A picture that only a local model was shown, and a cloud model is selected by now: not sent without the user's word. */
+  const notForThisModel = (imagePath: string): boolean => !localModelRuns()
+    && appState.processingHelper?.getLLMHelper?.()?.pictureIsKeptHere?.(imagePath) === true;
 
   const syncNativelyModelRuntime = (): void => {
     refreshEmbeddings('Natively credential change');
@@ -9215,6 +9218,7 @@ export function initializeIpcHandlers(appState: AppState): void {
           // One of several was read while being kept on this device and another
           // not at all: the turn is withheld whole, so none leaves as a picture.
           else if (!directSelectionOnDevice && rawTurns[i].imagePaths.some(keptOnDevice)) describedByTurn.set(i, ON_DEVICE_SCREEN_WITHHELD);
+          else if (rawTurns[i].imagePaths.some(notForThisModel)) describedByTurn.set(i, ON_DEVICE_SCREEN_WITHHELD);
         } catch { /* a cache miss is the normal case */ }
       }
 
@@ -9484,7 +9488,6 @@ export function initializeIpcHandlers(appState: AppState): void {
     let service: DirectAssistService;
     let selection: DirectAssistRequestInput['selection'];
     let contextWindowTokens: number | undefined;
-    const askedLocally = localModelRuns();
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
       const selected = llmHelper.getDirectAssistSelection();
@@ -9742,9 +9745,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             // answer that has already been delivered.
             // If the transcription fails, a short read is kept instead
             // (2026-11-06); the history below reads it (getBackupScreenRead).
-            // Asked of a local model, and a cloud model is selected by now
-            // (Stop brings the Active Model back): it is not read.
-            if (request.imagePaths?.length && (!askedLocally || localModelRuns())) {
+            if (request.imagePaths?.length) {
               void require('./services/screen/screenTranscription')
                 .transcribeScreenForMemory(request.imagePaths, request.currentRequest, { backupDescribe: 'manual_use_screen' });
             }
@@ -15690,13 +15691,24 @@ export function initializeIpcHandlers(appState: AppState): void {
   safeHandle('delete-custom-provider', async (_, id: string) => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
+      const cm = CredentialsManager.getInstance();
+      const llmHelper = appState.processingHelper.getLLMHelper();
+      const defaultElsewhere = cm.getDefaultModel() === id && llmHelper.modelWorksAlone?.(id) === false;
       // Try deleting from both storages to be safe
-      const deleted = CredentialsManager.getInstance().deleteCurlProvider(id);
+      const deleted = cm.deleteCurlProvider(id);
       const refused = storeRefusal(deleted, 'the provider', 'remove');
       if (refused) return { success: false, error: refused.message };
-      CredentialsManager.getInstance().deleteCustomProvider(id);
+      cm.deleteCustomProvider(id);
       // In this order: the helper still knows where the removed server was, which decides if it is replaced.
       await refreshRuntimeDefaultIfUnavailable();
+      if (defaultElsewhere && cm.getDefaultModel() === id) {
+        // Nothing else is set up. Kept, it would count as a local model that was removed, which nothing replaces.
+        cm.setDefaultModel('');
+        if (!localModelRuns()) {
+          llmHelper.setModel(cm.getDefaultModel(), []);
+          appState.sendModelChanged(cm.getDefaultModel());
+        }
+      }
       runOnSavedServers();
       broadcastCredentialsChanged();
       return { success: true };
@@ -19245,7 +19257,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // screenshot queue so the AI can always "see" the user's screen.
       const screenshotQueue = appState.getScreenshotQueue();
       const resolvedImagePaths: string[] =
-        imagePaths && imagePaths.length > 0 ? imagePaths : screenshotQueue;
+        imagePaths && imagePaths.length > 0 ? imagePaths : screenshotQueue.filter((shot) => !notForThisModel(shot));
 
       // SECURITY (P0): Validate image paths if provided from renderer
       if (imagePaths && imagePaths.length > 0) {
@@ -19306,7 +19318,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // screenshot queue so the AI can always "see" the user's screen.
       const screenshotQueue = appState.getScreenshotQueue();
       const resolvedImagePaths: string[] =
-        imagePaths && imagePaths.length > 0 ? imagePaths : screenshotQueue;
+        imagePaths && imagePaths.length > 0 ? imagePaths : screenshotQueue.filter((shot) => !notForThisModel(shot));
 
       // SECURITY (P0): Validate image paths if provided from renderer
       if (imagePaths && imagePaths.length > 0) {

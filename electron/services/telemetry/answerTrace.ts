@@ -48,6 +48,8 @@ export interface AnswerRef {
   revealing?: boolean;
   /** Another answer took its place, or the user stopped it: it returns no answer, and nothing went wrong. */
   replaced?: boolean;
+  /** The local model that was shown its screenshots. It is asked in every later run, whatever is selected by then. */
+  heldWith?: string;
 }
 
 /** Anything that can say who answered (LLMHelper; the fakes in tests may not). */

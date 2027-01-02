@@ -4215,7 +4215,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         const own = customProviders.find((p) => p.id === defaultModel);
         if (!own && !defaultModel.startsWith('ollama-')) {
             // Only a server added on this page has an id of this form.
-            const removed = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(defaultModel);
+            const removed = credentialsLoaded && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(defaultModel);
             return removed ? { id: defaultModel, name: t('Removed server') } : null;
         }
         const name = own?.name ?? defaultModel.slice('ollama-'.length);

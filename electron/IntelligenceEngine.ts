@@ -2624,7 +2624,7 @@ export class IntelligenceEngine extends EventEmitter {
         })();
     }
 
-    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; finishedQuestionOfPress?: boolean; answerRef?: AnswerRef }): Promise<string | null> {
+    async runWhatShouldISay(question?: string, confidence: number = 0.8, imagePaths?: string[], options?: { speculative?: boolean; skipCooldown?: boolean; screenContext?: ScreenContext; screenFromImage?: boolean; promptInstruction?: string; activeSkill?: { id: string; name: string; promptBlock: string }; domContext?: string; forceFresh?: boolean; pressedAt?: number; answeredBefore?: number; attachedByUser?: boolean; finishedQuestionOfPress?: boolean; heldWith?: string; answerRef?: AnswerRef }): Promise<string | null> {
         // The question the turn actually answered, read out of the inner run.
         // A Cmd+1 press passes none (it is resolved from the transcript), and
         // recording `question` filed the turn under whatever question last
@@ -2640,10 +2640,11 @@ export class IntelligenceEngine extends EventEmitter {
         let wakeOnRestart = () => {};
         const restartStarted = new Promise<void>((resolve) => { wakeOnRestart = resolve; });
         const restartTurnOut: { question?: string; writeDecision?: SessionWriteDecision } = {};
-        const { finishedQuestionOfPress, answerRef: pressRef, ...runOptions } = options ?? {};
+        const { finishedQuestionOfPress, heldWith, answerRef: pressRef, ...runOptions } = options ?? {};
         // One diagnostic event for this request, however many runs it takes. A caller that asks twice for one press
         // (the cropped-screenshot retry) passes its own and ends it itself.
         const answerRef: AnswerRef = pressRef ?? {};
+        if (imagePaths?.length) answerRef.heldWith ??= heldWith ?? this.llmHelper?.localSelectionId?.() ?? undefined;
         const pressWatch: PressCompletionWatch | null = !runOptions.speculative && !question?.trim() && !this.nextRunIsAutomatic && !finishedQuestionOfPress
             ? {
                 generationId: -1, snapshot: null, restarted: null, answerShown: false,
@@ -2653,7 +2654,7 @@ export class IntelligenceEngine extends EventEmitter {
                     wakeOnRestart();
                     return run;
                 },
-                answerFinishedQuestion: () => this.runWhatShouldISay(question, confidence, imagePaths, { ...runOptions, pressedAt: Date.now(), finishedQuestionOfPress: true }),
+                answerFinishedQuestion: () => this.runWhatShouldISay(question, confidence, imagePaths, { ...runOptions, pressedAt: Date.now(), finishedQuestionOfPress: true, heldWith: answerRef.heldWith }),
             }
             : null;
         const markShown = (_a: string, _q: string, _c: number, generationId?: number) => {
@@ -5522,6 +5523,7 @@ export class IntelligenceEngine extends EventEmitter {
                 generationId,
                 ...(wtaContextOsGeneration ? { contextOsGeneration: wtaContextOsGeneration } : {}),
                 ...(wtaV3Prompt ? { v3Prompt: wtaV3Prompt } : {}),
+                ...(answerRef.heldWith ? { heldWith: answerRef.heldWith } : {}),
                 ...(wtaDiagramTurn && (wtaDiagramTurn.signals || wtaDiagramTurn.turnBlock) ? { diagramTurn: wtaDiagramTurn } : {}),
             });
 

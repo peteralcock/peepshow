@@ -75,9 +75,10 @@ function ollama() {
 const own = (url) => ({ id: MINE, name: 'My server', responsePath: 'choices[0].message.content', curlCommand: `curl ${url}/v1/chat/completions -H "Content-Type: application/json" -d '{"messages":[{"role":"system","content":"{{SYSTEM_PROMPT}}"},{"role":"user","content":"{{USER_MESSAGE}}"}]}'` });
 
 isolateSingletons();
+let background = null;
 beforeEach(() => {
-  asked.length = 0;
-  globalThis[CRED_SLOT] = { getDisabledProviders: () => [], anyVisionProviderConfigured: () => true, getFastModel: () => null, getCloudEnabledModels: () => [], getPreferredModel: () => null };
+  asked.length = 0; background = null;
+  globalThis[CRED_SLOT] = { getDisabledProviders: () => [], anyVisionProviderConfigured: () => true, getFastModel: () => background, getCloudEnabledModels: () => [], getPreferredModel: () => null };
 });
 after(() => setTimeout(() => process.exit(), 200).unref());
 
@@ -128,6 +129,17 @@ for (const [name, { server, pick }] of Object.entries(KINDS)) {
       assert.ok(local.answers() > 1, 'one call for the notes and one for the title and the overview');
     });
 
+    test('Fast Response is on, with a Background Model in the cloud: that one answers questions, and writes no notes', async () => {
+      background = 'gpt-5.4-mini';
+      const running = app();
+      running.ai.setGroqFastTextMode(true);
+      const id = hold(running, pick);
+      await running.meetings.stopMeeting();
+      assert.deepEqual(await outcome(id), WRITTEN);
+      assert.equal(await running.ai.generateMeetingSummary('Shorten this line of the notes.', TALK[0]), NOTES);
+      assert.deepEqual(asked, []);
+    });
+
     test('the app is closed in the meeting: it writes the notes at the next start', async () => {
       const running = app();
       const id = hold(running, pick);
@@ -139,6 +151,22 @@ for (const [name, { server, pick }] of Object.entries(KINDS)) {
     });
   });
 }
+
+test('a cloud model is picked after Stop, while the last words are awaited: the model of the meeting writes the notes', { timeout: 60_000 }, async () => {
+  const local = modelServer();
+  const running = startApp([own(await local.start())]);
+  const metadata = { title: 'Budget' };
+  const id = hold(running, MINE);
+  running.meetings.setMeetingMetadata(metadata);
+  running.meetings.keepMeetingModel(running.ai.localSelectionId());   // main.ts, at the click on Stop
+  assert.equal(running.meetings.liveMeetingMetadata(), metadata, 'the same object: the last shared screen is still written into it');
+  running.ai.setModel(CLOUD, running.servers);
+  await running.meetings.stopMeeting();
+  assert.equal(DatabaseManager.getInstance().getMeetingRecoveryMeta(id).localModel, MINE, 'for the next start, should the app crash now');
+  assert.deepEqual(await outcome(id), WRITTEN);
+  assert.ok(local.answers() > 1);
+  await local.stop();
+});
 
 describe('the model of the meeting is not running', { timeout: 120_000 }, () => {
   test('the notes fail and nobody else is asked; Try again asks it again', async () => {
@@ -170,6 +198,17 @@ describe('the model of the meeting is not running', { timeout: 120_000 }, () => 
     assert.deepEqual(await outcome(id), WRITTEN);
     assert.ok(local.answers() > 0);
     await local.stop();
+  });
+
+  test('its server was given a public address since: Try again asks that one, and nobody else', async () => {
+    const running = startApp([own('http://127.0.0.1:9')]);
+    const id = hold(running, MINE);
+    await running.meetings.stopMeeting();
+    running.ai.setModel(CLOUD, running.servers);
+    assert.deepEqual(await outcome(id), { status: 'failed', asked: [] });
+    running.ai.setOwnServers([own('https://models.example.com')]);
+    assert.equal(await running.meetings.regenerateMeetingSummary(id), false);
+    assert.deepEqual([...new Set(asked)], ['models.example.com']);
   });
 
   test('its server was removed from Settings: the notes fail, and nobody else is asked', async () => {
@@ -277,7 +316,7 @@ test('held with a cloud model: that one is asked, as before', { timeout: 60_000 
 test('main.ts: the Active Model comes back at once, but after a meeting held locally only when it is saved', () => {
   const main = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../main.ts'), 'utf8');
   const end = main.slice(main.indexOf('const heldWith = llmHelper.localSelectionId();'), main.indexOf('private async processCompletedMeetingForRAG'));
-  const steps = ['this._pendingTeardown = (async () => {', 'if (!heldWith) selectActiveModel();', 'await this.intelligenceManager.stopMeeting();', 'selectActiveModel();', '} finally {', 'selectActiveModel();'];
+  const steps = ['this.intelligenceManager.keepMeetingModel(heldWith);', 'this._pendingTeardown = (async () => {', 'if (!heldWith) selectActiveModel();', 'await this.intelligenceManager.stopMeeting();', 'selectActiveModel();', '} finally {', 'selectActiveModel();'];
   let at = 0;
   for (const step of steps) { const found = end.indexOf(step, at); assert.ok(found >= 0, step); at = found + step.length; }
 });

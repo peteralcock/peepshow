@@ -160,10 +160,11 @@ export async function transcribeScreenForMemory(
     const { SettingsManager } = require('../SettingsManager');
     const { CredentialsManager } = require('../CredentialsManager');
     const settings = SettingsManager.getInstance();
-    // Asked for while a local model is selected: no cloud model reads it, also
-    // when one is selected before its turn comes (2027-01-02).
+    // Asked for while a local model is selected, or shown to one: no cloud model
+    // reads it, also when one is selected before its turn comes (2027-01-02).
     const { selectionIsLocal } = require('./VisionProviderRegistry') as typeof import('./VisionProviderRegistry');
-    const localOnly = selectionIsLocal();
+    const { readPictureIsKeptHere } = require('../../llm/activeCustomProvider') as typeof import('../../llm/activeCustomProvider');
+    const localOnly = selectionIsLocal() || imagePaths.some(readPictureIsKeptHere);
     if (imagePaths.length > 1) {
       // One read for each (2026-12-25): one call for the set sent only the
       // last, and its text stood for all. Not one call with all of them: a

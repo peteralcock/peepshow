@@ -62,6 +62,15 @@ export function readActiveCustomProvider(): ActiveCustomProvider | null {
   }
 }
 
+/** Was this picture last shown to a model that works alone? Then no cloud model reads it (LLMHelper.notePicturesShown). */
+export function readPictureIsKeptHere(picture: string): boolean {
+  try {
+    return (globalThis as any).__nativelyGetLLMHelper?.()?.pictureIsKeptHere?.(picture) === true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * The model id currently selected, or '' when the helper is not up yet.
  *

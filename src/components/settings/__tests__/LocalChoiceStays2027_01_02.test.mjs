@@ -11,7 +11,7 @@ import { loadReal } from '../../__tests__/mountRealFixture.mjs';
 
 const MINE = '0b7c6f0e-3f0a-4d3f-9a51-5a0c5a3c7d1c';
 
-async function openPage({ model, creds = {}, ollama = [], servers = [] }) {
+async function openPage({ model, creds = {}, ollama = [], servers = [], slow = 0 }) {
   const saved = [];
   const app = await loadReal(`export { AIProvidersSettings } from './src/components/settings/AIProvidersSettings';`, { api: {
     getStoredCredentials: async () => ({ hasNativelyKey: true, disabledProviders: [], cloudEnabledModels: {}, ...creds }),
@@ -21,7 +21,7 @@ async function openPage({ model, creds = {}, ollama = [], servers = [] }) {
     getGroqFastTextMode: async () => ({ enabled: false }),
     codexLoginStatus: async () => ({ signedIn: false }),
     antigravityStatus: async () => ({ signedIn: false, inProgress: false }),
-    getCustomProviders: async () => servers,
+    getCustomProviders: async () => { await new Promise((ready) => setTimeout(ready, slow)); return servers; },
     getCloudFetchedModels: async () => ({ models: {}, fetchedAt: {} }),
     getProviderDataScopes: async () => ({}),
     ensureOllamaRunning: async () => ({ success: false }),
@@ -31,7 +31,8 @@ async function openPage({ model, creds = {}, ollama = [], servers = [] }) {
     aiResponseLanguage: 'auto', availableAiLanguages: [], isAiLangDropdownOpen: false, onToggleAiLangDropdown() {}, onSelectAiLanguage() {}, aiLangDropdownRef: { current: null },
   });
   await app.settle(150);
-  return { page, saved, picker: app.find('.aip-select-trigger').textContent }; // Active Model is the first one
+  const picked = () => app.find('.aip-select-trigger').textContent; // Active Model is the first one
+  return { page, saved, picker: picked(), settled: async () => { await app.settle(600); return picked(); } };
 }
 
 describe('a local model that cannot answer now stays the default, and the picker says why', () => {
@@ -50,6 +51,13 @@ describe('a local model that cannot answer now stays the default, and the picker
       await page.unmount();
     });
   }
+});
+
+test('a server of their own that is there is not called removed while the page is still loading', async () => {
+  const { page, picker, settled } = await openPage({ model: MINE, servers: [{ id: MINE, name: 'My server', curlCommand: 'curl http://127.0.0.1:8080/v1/chat/completions -d "{{TEXT}}"' }], slow: 400 });
+  assert.doesNotMatch(picker, /Removed server/);
+  assert.match(await settled(), /^My server/);
+  await page.unmount();
 });
 
 test('a cloud model that is gone is replaced, and the main process is told that nobody picked the new one', async () => {

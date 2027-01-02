@@ -26,6 +26,7 @@ import {
 } from "./llm/tinyPrompts"
 import { gatewaySeatReadsImages, readsImages, resolveVision, resolveVisionAuto, type VisionFacts, type VisionModelState, type VisionVerdict } from "./llm/visionResolver"
 import { forgetBreakersOfOtherSelections, orderVisionCandidates } from "./llm/visionOrdering"
+import { screenshotSourceOf } from "./context-intelligence/question/conversation-state"
 import { hasOnDeviceScreenText, ON_DEVICE_SCREEN_REFUSED_MESSAGE } from "./context-intelligence/question/on-device-screen"
 import { getVisionCapabilityStore, normalizeVisionBaseURL, storedVisionAnswer, storedVisionOverride, storedVisionTest, visionWireModel } from "./llm/visionCapabilityStore"
 import { VisionProbe, VISION_PROBE_QUESTION, VISION_PROBE_SYSTEM } from "./llm/visionProbe"
@@ -163,6 +164,12 @@ const RUNG_LABEL: Record<DirectAssistProvider, string> = {
   nvidia_nim: 'NVIDIA NIM', ninerouter: '9Router', fluxion: 'Sidrune', agentrouter: 'AgentRouter',
   ollama: 'Ollama', custom: 'Custom', curl: 'Custom',
 };
+
+/** One name for a picture, whichever path leads to it, and for a copy of it. */
+function pictureKey(picture: string): string {
+  const source = screenshotSourceOf(picture);
+  try { return fs.realpathSync.native(source); } catch { return source; }
+}
 
 /** The server of the user's own with this id. One that they removed is still no cloud model. */
 function ownServer(id: string, saved: (CustomProvider | CurlProvider)[]): CustomProvider | null {
@@ -1278,7 +1285,12 @@ export class LLMHelper {
   /** Called by the ANSWER paths only. Repairs must never overwrite the copy. */
   public rememberAnswerCall(key: object | undefined | null, args: Parameters<LLMHelper['streamChat']>): void {
     if (!key || typeof key !== 'object') return;
-    try { this.answerCallByTurn.set(key, args); } catch { /* never break the answer */ }
+    try {
+      const call = [...args] as typeof args;
+      const heldWith = call[9]?.heldWith ?? this.localSelectionId();
+      if (heldWith) call[9] = { ...call[9], heldWith };
+      this.answerCallByTurn.set(key, call);
+    } catch { /* never break the answer */ }
   }
 
   /**
@@ -1867,11 +1879,12 @@ export class LLMHelper {
   /**
    * This helper as it answers while the local model `modelId` is selected, whatever is selected by then: the notes of a
    * meeting held with it are written after the Active Model is back. Keys, settings and the user's own servers are still
-   * read from here at each call.
+   * read from here at each call. It works alone, also when its server was given a public address since.
    */
   public withLocalModel(modelId: string): LLMHelper {
     const view: LLMHelper = Object.create(this);
     view._providerBreaker = undefined; // asked at once, also soon after it failed: there is nobody else
+    view.groqFastTextMode = false; // nor the Background Model, which may answer a question in its place
     view.activeCurlProvider = null;
     view.useOllama = modelId.startsWith('ollama-');
     if (view.useOllama) {
@@ -1880,7 +1893,29 @@ export class LLMHelper {
     } else {
       Object.defineProperty(view, 'customProvider', { get: () => ownServer(modelId, this.configuredCustomProviders) ?? removedServer(modelId) });
     }
+    view.selectionWorksAlone = () => true;
     return view;
+  }
+
+  /** The pictures that were last shown to a model that works alone (pictureKey). */
+  private picturesKeptHere: Set<string> = new Set();
+
+  /**
+   * A picture's text is read for the record after the answer (screenTranscription.ts), and Direct Assist sends one along
+   * with the next question. By then the user may have picked a cloud model: that one does not get it, unless the user
+   * shows it the picture too.
+   */
+  private notePicturesShown(pictures: readonly string[] | undefined, toOneThatWorksAlone: boolean): void {
+    const kept = this.picturesKeptHere ??= new Set<string>();
+    for (const picture of (pictures ?? []).map(pictureKey)) {
+      kept.delete(picture);
+      if (toOneThatWorksAlone) kept.add(picture);
+      if (kept.size > 256) kept.delete(kept.values().next().value!);
+    }
+  }
+
+  public pictureIsKeptHere(picture: string): boolean {
+    return this.picturesKeptHere?.has(pictureKey(picture)) === true;
   }
 
   private noCloudStandIn(): boolean {
@@ -11822,6 +11857,13 @@ let isMultimodal = !!(imagePaths?.length);
     profile: 'long_form' | undefined,
     ...args: Parameters<LLMHelper['_streamChatInner']>
   ): AsyncGenerator<string, void, unknown> {
+    // The correction of an answer that a local model began, or a second try at it, is asked of that one.
+    const heldWith = args[9]?.heldWith;
+    if (heldWith && heldWith !== this.localSelectionId()) {
+      yield* this.withLocalModel(heldWith)._streamChatTracked(outcome, profile, ...args);
+      return;
+    }
+    this.notePicturesShown(args[1], this.selectionWorksAlone());
     const { StreamingDashReducer } = await import('./llm/postProcessor');
     const { StreamingReasoningFilter } = await import('./llm/reasoningTagFilter');
     const { StreamingCalcFilter, verifyCalcScratch } = await import('./llm/calcScratch');
@@ -17663,6 +17705,7 @@ let isMultimodal = !!(imagePaths?.length);
         'Transcript data is disabled for cloud providers, so this request was not sent.',
       );
     }
+    this.notePicturesShown(imagePaths, directProviderIsLocal);
     if (carriedImagePaths.length) {
       // 'transcript' strips <recent_transcript>, and that block holds the ONLY
       // text binding each carried screenshot to the turn it came from. Sending
@@ -18362,6 +18405,9 @@ let isMultimodal = !!(imagePaths?.length);
   }
 
   public async generateMeetingSummary(systemPrompt: string, context: string, groqSystemPrompt?: string, opts?: MeetingSummaryCallOpts): Promise<string> {
+    // Fast Response lets the Background Model answer questions for a local model. Notes are not among them (2027-01-02).
+    const local = this.groqFastTextMode ? this.localSelectionId() : null;
+    if (local) return this.withLocalModel(local).generateMeetingSummary(systemPrompt, context, groqSystemPrompt, opts);
     console.log(`[LLMHelper] generateMeetingSummary called. Context length: ${context.length}`);
     // Short-circuit on empty/whitespace context. With no transcript content to
     // summarise, the provider fallback chain (Natively → Codex → Groq → Gemini
