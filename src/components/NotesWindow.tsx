@@ -18,6 +18,7 @@ import { answerSources, applyTranscriptEvent, askContext, EMPTY_LIVE_TRANSCRIPT,
 import { resumeSpot } from '../../electron/services/meeting/meetingResume';
 import { resumeSavedMeeting } from '../lib/startMeetingRequest';
 import { policyRefusal } from '../lib/policyRefusal.mjs';
+import { chatErrorLine } from '../lib/chatFailure.mjs';
 import { TranscriptControls } from './notes/TranscriptControls';
 import { NpPop } from './notes/NpPop';
 import { NOTE_RECIPES, noteRecipeById, parseSlashCommand, recipesFor, searchRecipes, type NoteRecipe } from '../../electron/llm/noteRecipes';
@@ -80,6 +81,8 @@ type Turn = AskTurn & {
     streamId?: number;
     kind: 'chat' | 'helper'; recipeId?: string; extra?: string; errorText?: string;
 };
+/** What a failed answer says when main names the cause; else the turn has its own sentence. */
+const namedCause = (error: unknown) => chatErrorLine(error, '') || undefined;
 type HelperAction = 'catch_me_up' | 'define' | 'sound_smart' | 'follow_up_questions';
 export interface NotesWindowPreview {
     title: string;
@@ -561,7 +564,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         const offDone = api.onGeminiStreamDone?.((data) => change(data?.streamId, (t) => ({
             text: typeof data?.finalText === 'string' && data.finalText ? data.finalText : t.text, status: 'done',
         })));
-        const offError = api.onGeminiStreamError?.((_error, meta) => change(meta?.streamId, (t) => ({ status: t.text ? 'done' : 'error' })));
+        const offError = api.onGeminiStreamError?.((error, meta) => change(meta?.streamId, (t) => (t.text ? { status: 'done' } : { status: 'error', errorText: namedCause(error) })));
         return () => { offStarted?.(); offToken(); offDone?.(); offError?.(); };
     }, []);
     useEffect(() => {
@@ -587,7 +590,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         };
         offs.push(api.onRAGStreamChunk?.((d) => { if (d.meetingId !== id) return; text += d.chunk; settle({ text }); }));
         offs.push(api.onRAGStreamComplete?.((d) => { if (d.meetingId === id) finish(); }));
-        offs.push(api.onRAGStreamError?.((d) => { if (d.meetingId === id) finish(); }));
+        offs.push(api.onRAGStreamError?.((d) => { if (d.meetingId === id) finish(namedCause(d.error)); }));
         // The last answers ride along, so "Say more about that." has its referent.
         api.ragQueryMeeting(id, history ? `${question}\n\n(Earlier in this chat:\n${history})` : question)
             // Resolves after the last chunk; a query another Ask replaced ends without a complete event.
@@ -626,8 +629,8 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         if (!api?.generateLiveHelper || turnsRef.current.some((t) => t.status === 'streaming')) return;
         const { settle } = addTurn({ question: label, kind: 'helper' });
         api.generateLiveHelper(action)
-            .then((res) => settle(res?.text ? { text: res.text, status: 'done' } : { status: 'error' }))
-            .catch(() => settle({ status: 'error' }));
+            .then((res) => settle(res?.text ? { text: res.text, status: 'done' } : { status: 'error', errorText: namedCause(res?.error) }))
+            .catch((e) => settle({ status: 'error', errorText: namedCause(e) }));
     }, [addTurn]);
 
     // A recipe from a chip, All recipes or "/": a live helper, or its instruction over the meeting
@@ -645,7 +648,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         const { settle } = addTurn({ question: extra ? `${recipe.label} ${extra}` : recipe.label, kind: 'helper', recipeId: recipe.id, extra });
         api.runNoteRecipe({ recipeId: recipe.id, extra, meetingId, phase: phase === 'ended' ? 'ended' : 'live', notes: textRef.current })
             .then((res) => settle(res?.text ? { text: res.text, status: 'done' } : { status: 'error' }))
-            .catch(() => settle({ status: 'error' }));
+            .catch((e) => settle({ status: 'error', errorText: namedCause(e) }));
     }, [setAsk, runHelper, meetingId, phase, npTrack, addTurn]);
 
     const retry = (i: number) => {

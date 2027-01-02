@@ -8,6 +8,7 @@ import { templatePickerOptions } from '../meeting/notesFeedback';
 import { enhancedNotesMarkdown, enhancedOverview, enhancedSections, notesOutcome } from './notepadView';
 import { NotesTemplateMenu, type TemplatePick } from './NotesTemplateMenu';
 import { notesSweepLines } from './notesEditorModel';
+import { policyRefusal } from '../../lib/policyRefusal.mjs';
 
 /**
  * The notes after Stop, in the notepad (2026-10-20), as Granola turns the same
@@ -87,7 +88,7 @@ export interface NotesEnhancedHandle {
 /** What a rewrite is asked in: the same notes, a note template, or a mode. */
 type Rewrite = { kind: 'rewrite'; activeModel?: boolean } | { kind: 'template'; id: string; name: string } | { kind: 'mode'; id: string; name: string };
 
-type Details = { id: string; title?: string; detailedSummary?: any; transcript?: unknown[]; summaryStatus?: string; } | null;
+type Details = { id: string; title?: string; detailedSummary?: any; transcript?: unknown[]; summaryStatus?: string; /** Why nobody wrote the notes, if the network policy refused the AI's address. */ notesRefusal?: string } | null;
 
 export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
     meetingId: string;
@@ -360,7 +361,7 @@ export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
                 if (key) setNeedsPro((prev) => new Set(prev).add(key));
                 setNotice(req.kind === 'rewrite' ? 'These notes need Natively Pro to rewrite.' : `${req.name} notes need Natively Pro.`);
             } else {
-                setNotice('Couldn’t rewrite the notes. Try again, or open the meeting.');
+                setNotice(policyRefusal(res?.error) ?? 'Couldn’t rewrite the notes. Try again, or open the meeting.');
             }
         } catch {
             setNotice('Couldn’t rewrite the notes. Try again, or open the meeting.');
@@ -551,6 +552,7 @@ export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
                             {outcome === 'failed' ? 'Your notes couldn’t be written' : 'No notes to write'}
                         </p>
                         <p className="mt-1 text-[13px] leading-[1.5]" style={ink('--np-ink-secondary')}>
+                            {details?.notesRefusal && !notice && `${details.notesRefusal} `}
                             {outcome !== 'failed' ? 'Not enough was said in this meeting to write notes from.'
                                 : details?.detailedSummary?.localModel ? 'You held this meeting with a local model, so only a local model is asked for its notes. Start it, then try again. Your Active Model can write them too. If it is a cloud model, it gets the transcript.'
                                 : 'The transcript is saved, so you can try again.'}

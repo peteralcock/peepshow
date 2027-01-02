@@ -1,6 +1,7 @@
 // The pages of Natively's maker (Terms, Privacy, Buy, Download) stay closed in
-// Peepshow. Their buttons did nothing at all, and said nothing. And a Natively
-// key pasted in Settings answered "Cannot find module '../premium/...'".
+// Peepshow. Their buttons did nothing at all, and said nothing. A Natively key
+// pasted in Settings answered "Cannot find module '../premium/...'". And a gateway
+// at an address that is not approved was saved, and then had no models.
 //
 // The real handlers over a stand-in Electron; the policy's refusal is the real
 // one. The platform decides nothing here: the same on macOS and Windows.
@@ -19,7 +20,12 @@ let copied = [];
 let answer = 1;
 let failure;
 const h = loadHandlers({
-  appState: { getUndetectable: () => hidden, processingHelper: { getLLMHelper: () => ({ chatWithGemini: async () => { throw failure; } }) } },
+  fetch: async (url) => { throw new TypeError('fetch failed', { cause: policy.refusal(String(url)) ?? new Error('offline') }); },
+  appState: {
+    getUndetectable: () => hidden,
+    processingHelper: { getLLMHelper: () => ({ chatWithGemini: async () => { throw failure; }, setLitellmConfig() {}, setNinerouterConfig() {} }) },
+    getIntelligenceManager: () => ({ resetEngine() {}, initializeLLMs() {} }),
+  },
   electron: {
     dialog: { showMessageBox: async (...args) => { shown.push(args.at(-1)); return { response: answer }; } },
     clipboard: { writeText: (text) => copied.push(text) },
@@ -28,7 +34,7 @@ const h = loadHandlers({
 h.start();
 const launcher = h.windowOf(3);
 // What the guard's own shell.openExternal does (electron/security/installOutboundPolicy.cjs).
-const policy = createOutboundPolicy('');
+const policy = globalThis[Symbol.for('peepshow.outboundPolicy.v1')] ??= createOutboundPolicy('');
 h.electron.shell.openExternal = async (url) => { const refusal = policy.refusal(url); if (refusal && /natively/.test(url)) throw refusal; };
 after(() => { h.remove(); setTimeout(() => process.exit(process.exitCode ?? 0), 50).unref?.(); });
 beforeEach(() => { hidden = false; shown = []; copied = []; answer = 1; });
@@ -79,6 +85,30 @@ test('what a window asked for and the policy refused fails with the policy\'s se
   await assert.rejects(launcher.invoke('generate-followup-email', {}), { message: policy.refusal('https://api.openai.com').message });
   failure = new Error('The model is overloaded.');
   await assert.rejects(launcher.invoke('generate-followup-email', {}), failure, 'any other failure crosses as it is');
+});
+
+for (const [name, set, refresh] of [['LiteLLM', 'set-litellm-config', 'refresh-litellm-models'], ['9Router', 'set-ninerouter-config', 'refresh-ninerouter-models']]) {
+  test(`${name} at an address that is not approved: saving it says what to approve, and so does looking for its models`, async () => {
+    const message = policy.refusal('https://gateway.example').message;
+    assert.deepEqual(await launcher.invoke(set, { apiKey: '', baseURL: 'https://gateway.example/v1' }), { success: true, message });
+    await assert.rejects(launcher.invoke(refresh), { message });
+    assert.deepEqual(await launcher.invoke(set, { apiKey: '', baseURL: 'http://localhost:4000/v1' }), { success: true });
+    assert.deepEqual(await launcher.invoke(refresh), [], 'one that is not running has no models, as before');
+    assert.deepEqual(await launcher.invoke(set, { apiKey: '', baseURL: '' }), { success: true }, 'removed');
+  });
+}
+
+test('9Router: so does Test Connection', async () => {
+  const said = await launcher.invoke('test-ninerouter-connection', { apiKey: '', baseURL: 'https://gateway.example/v1' });
+  assert.deepEqual(said, { ok: false, reason: 'unreachable', error: policy.refusal('https://gateway.example').message });
+  assert.match((await launcher.invoke('test-ninerouter-connection', { apiKey: '', baseURL: 'http://localhost:20128/v1' })).error, /Check that it is running/);
+});
+
+test('a re-ranker of their own: saving its address says what to approve', async () => {
+  const saved = (url) => launcher.invoke('reranker:set-custom-endpoint', { url });
+  assert.equal((await saved('https://rerank.example/v1')).message, policy.refusal('https://rerank.example').message);
+  assert.equal((await saved('http://localhost:1234')).message, undefined);
+  assert.equal((await saved('')).message, undefined, 'removed');
 });
 
 test('a Natively key answers what is wrong, not the name of a missing file', async () => {

@@ -15,6 +15,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { shell } from 'electron';
 import type { CredentialsManager } from './CredentialsManager';
 import { describeOAuthError, renderOAuthCallbackPage } from './oauth/callbackPage';
+import { outboundRefusal, policyRefusal } from '../security/refusal';
 
 export const ANTIGRAVITY_CLIENT_ID =
   '1071006060591-tmhssin2h21lcre235vtolojh4g403ep.apps.googleusercontent.com';
@@ -906,6 +907,9 @@ export class AntigravityService extends EventEmitter {
         throw error;
       }
       this.assertGeneration(generation);
+      // Said before the browser opens: without these the sign-in leads nowhere.
+      const refused = outboundRefusal(ANTIGRAVITY_TOKEN_URL) ?? outboundRefusal(ANTIGRAVITY_PROD_ENDPOINT) ?? outboundRefusal(ANTIGRAVITY_DAILY_ENDPOINT);
+      if (refused) throw refused;
       await shell.openExternal(buildAntigravityAuthorizationUrl(pkce)).catch(() => {
         throw new AntigravityError('browser', 'Could not open the Google sign-in page.');
       });
@@ -1246,7 +1250,7 @@ export class AntigravityService extends EventEmitter {
   private normalizeError(error: unknown, fallback: string): AntigravityError {
     if (error instanceof AntigravityError) return error;
     if ((error as any)?.name === 'AbortError') return new AntigravityError('cancelled', 'Google request cancelled.');
-    return new AntigravityError('request', fallback);
+    return new AntigravityError('request', policyRefusal(error) ?? fallback);
   }
 
   private registerRequest(externalSignal?: AbortSignal): {

@@ -11089,9 +11089,10 @@ let isMultimodal = !!(imagePaths?.length);
     // Total-output budget, shared across every rotation so a looping provider
     // cannot get a fresh 16k on each retry. See capOutput.
     const outputBudget: { chars: number; truncated?: boolean } = { chars: 0 };
-    let firstError = '';
+    const alone = providers.length === 1;
+    let firstFailure: any;
 
-    for (let rotation = 0; rotation < MAX_FULL_ROTATIONS; rotation++) {
+    for (let rotation = 0; rotation < MAX_FULL_ROTATIONS && providers.length > 0; rotation++) {
       if (abortSignal?.aborted) return;
       if (rotation > 0) {
         const backoffMs = 1000 * rotation;
@@ -11126,7 +11127,9 @@ let isMultimodal = !!(imagePaths?.length);
             return;
           }
           console.warn(`[LLMHelper] ⚠️ ${provider.name} failed: ${err.message}`);
-          firstError ||= String(err?.message ?? '');
+          firstFailure ??= err;
+          // Our network policy refuses it every time: not asked again.
+          if (policyRefusal(err)) providers.splice(i--, 1);
           // Continue to next provider
         }
       }
@@ -11136,9 +11139,10 @@ let isMultimodal = !!(imagePaths?.length);
     console.error(`[LLMHelper] ❌ All providers exhausted after ${MAX_FULL_ROTATIONS} rotations`);
     // The user's own endpoint alone: its reason, as live chat shows it. The
     // first one: after some failures the breaker answers 503 in its place.
-    yield providers.length === 1 && isProviderErrorProse(firstError)
+    const firstError = String(firstFailure?.message ?? '');
+    yield policyRefusal(firstFailure) ?? (alone && isProviderErrorProse(firstError)
       ? firstError
-      : "All AI services are currently unavailable. Please check your API keys and try again.";
+      : "All AI services are currently unavailable. Please check your API keys and try again.");
   }
 
   /** streamChatWithGemini's rung for the selected model: live chat's route, with nothing of the mode or the profile added. */
@@ -11216,6 +11220,7 @@ let isMultimodal = !!(imagePaths?.length);
         warn: (m) => console.warn(m),
         onRungOpen: (id, attempt) => this.noteAnsweringAi(abortSignal, id, this.visionRungModel(id, attempt)),
         onRungFailed: (_id, err) => this.noteAiFailed(abortSignal, err),
+        isRefusal: (err) => policyRefusal(err) !== null,
         // Mirrors the non-streaming vision path's 404 handling (see the
         // onModelError call in generateWithVisionFallback). Without this the
         // LIVE vision path — the one users actually hit — could never tell the
@@ -12894,7 +12899,7 @@ let isMultimodal = !!(imagePaths?.length);
             }
           } catch (e: any) {
             if (abortSignal?.aborted) return;
-            const refusal = this.describePrivacyRefusal(e);
+            const refusal = this.describePrivacyRefusal(e) ?? policyRefusal(e);
             if (refusal) { this.noteAnswerError(abortSignal, e); yield refusal; return; }
             if (emitted) {
               console.warn(`[LLMHelper] Local endpoint failed AFTER first token — ending stream: ${e?.message || e}`);
@@ -13477,10 +13482,10 @@ let isMultimodal = !!(imagePaths?.length);
           // tried and failed, and the generic advice is the right one.
           const reason = String(visionErr?.message || '');
           // A selected local model was asked alone: what failed is that one.
-          yield NO_READER_RE.test(reason) ? noReaderText(reason)
+          yield policyRefusal(visionErr) ?? (NO_READER_RE.test(reason) ? noReaderText(reason)
             : reason.startsWith(LOCAL_MODEL_FAILED) ? reason
             : this.selectionWorksAlone() ? this.localFailureText()
-            : "I couldn't read the screen just now — all vision models are unavailable. Check your API keys (OpenAI, Claude, Gemini, or Groq) in Settings, or try again in a moment.";
+            : "I couldn't read the screen just now — all vision models are unavailable. Check your API keys (OpenAI, Claude, Gemini, or Groq) in Settings, or try again in a moment.");
         }
       }
       return;
@@ -13695,6 +13700,7 @@ let isMultimodal = !!(imagePaths?.length);
           yield LLMHelper.TRUNCATION_SENTINEL;
           return;
         }
+        if (policyRefusal(e)) throw e; // says what to approve, as for every other provider
         this.noteAnswerError(abortSignal, e);
         // Byte-identical to what streamWithCustom used to yield, so this path's
         // UX is unchanged.
@@ -18588,7 +18594,9 @@ let isMultimodal = !!(imagePaths?.length);
         const geminiAttemptMs = (ms: number) => (callerBudgetMs ? Math.min(ms, callerBudgetMs) : ms);
         // A dead Gemini key (invalid/expired/billing) fails every model on it: one such
         // failure ends the whole Gemini cascade. Retrying it was 11 requests per call.
+        // So does an address that the network policy refuses.
         let geminiKeyDead = false;
+        const endsGemini = (e: unknown) => isPermanentKeyError(e) || policyRefusal(e) !== null;
 
         // ATTEMPT 3: Gemini Flash-Lite (cheapest/fastest — leads the Gemini cascade).
         // 3 attempts with linear backoff before dropping to full Flash.
@@ -18608,7 +18616,7 @@ let isMultimodal = !!(imagePaths?.length);
             } catch (e: any) {
               notesRungError = e;
               console.warn(`[LLMHelper] ⚠️ Gemini Flash-Lite attempt ${attempt}/${geminiTries} failed: ${e.message}`);
-              if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
+              if (endsGemini(e)) { geminiKeyDead = true; break; }
               if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
               }
@@ -18631,7 +18639,7 @@ let isMultimodal = !!(imagePaths?.length);
             } catch (e: any) {
               notesRungError = e;
               console.warn(`[LLMHelper] ⚠️ Gemini Flash attempt ${attempt}/${geminiTries} failed: ${e.message}`);
-              if (isPermanentKeyError(e)) { geminiKeyDead = true; break; }
+              if (endsGemini(e)) { geminiKeyDead = true; break; }
               if (attempt < geminiTries) {
                 await new Promise(r => setTimeout(r, 1000 * attempt)); // Linear backoff
               }
@@ -18645,7 +18653,7 @@ let isMultimodal = !!(imagePaths?.length);
         const maxProRetries = ctx.aheadOfNatively ? 1 : 5;
 
         if (geminiKeyDead) {
-          console.warn(`[LLMHelper] Gemini key rejected (invalid, expired or billing) — skipping the rest of the Gemini summary cascade.`);
+          console.warn(`[LLMHelper] Gemini key rejected (invalid, expired or billing) or its address refused — skipping the rest of the Gemini summary cascade.`);
         } else if (this.client) {
           console.log(`[LLMHelper] ⚠️ Flash exhausted. Switching to Gemini Pro for robust retry...`);
           for (let attempt = 1; attempt <= maxProRetries; attempt++) {
@@ -18674,7 +18682,7 @@ let isMultimodal = !!(imagePaths?.length);
             } catch (e: any) {
               notesRungError = e;
               console.warn(`[LLMHelper] ⚠️ Gemini Pro attempt ${attempt} failed: ${e.message}`);
-              if (isPermanentKeyError(e)) break;
+              if (endsGemini(e)) break;
               // Aggressive backoff for Pro: 2s, 4s, 8s, 16s (none after the last try).
               if (attempt < maxProRetries) {
                 const backoff = 2000 * Math.pow(2, attempt - 1);
@@ -18739,6 +18747,8 @@ let isMultimodal = !!(imagePaths?.length);
       : `${r.name} (${r.limits ? `${r.limits.input}/${r.limits.output}` : 'limits unknown'}${!qualifiesForNotes(r.limits) ? ', last resort' : r.demoted ? ', failed recently' : ''})`).join(' → ') || 'none'}`);
     const nativelyAt = nativelyRung ? plan.indexOf(nativelyRung) : -1;
     const startedAt = Date.now();
+    // What the selected model failed with, or else the first one asked.
+    let cause: unknown = undefined;
     for (let i = 0; i < plan.length; i++) {
       const rung = plan[i];
       const aheadOfNatively = nativelyAt > i;
@@ -18757,9 +18767,10 @@ let isMultimodal = !!(imagePaths?.length);
       if (rung !== nativelyRung && qualifiesForNotes(rung.limits) && isNotesProviderFailure(notesRungError)) {
         this.notesFailures().set(rung.name, Date.now());
       }
+      if (i === 0 || rung.name === selectedCall?.name) cause = notesRungError;
     }
 
-    throw new Error("Failed to generate summary after all fallback attempts.");
+    throw Object.assign(new Error("Failed to generate summary after all fallback attempts."), { cause });
   }
 
   public async switchToOllama(model?: string, url?: string): Promise<void> {

@@ -32,6 +32,8 @@
  * and no upstream provider is ever called, because no real model is named.
  */
 
+import { policyRefusal } from '../security/refusal';
+
 /**
  * Deliberately not a routable id. 9Router catalogue ids are `alias/model`
  * (`openai/gpt-5`, `cc/claude-opus-5`); this has no slash, so it cannot
@@ -109,7 +111,7 @@ export async function probeNinerouter(
     return {
       ok: false,
       reason: 'unreachable',
-      error: `Could not reach 9Router at ${trimmedURL} (${detail}). Check that it is running — \`9router\` starts it on port 20128 by default.`,
+      error: policyRefusal(e) ?? `Could not reach 9Router at ${trimmedURL} (${detail}). Check that it is running — \`9router\` starts it on port 20128 by default.`,
     };
   }
 

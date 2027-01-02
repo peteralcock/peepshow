@@ -11,4 +11,5 @@ export function chatFailureFromError(
 
 /** Is this the sentence main's engine sends as the answer when What to Answer failed on a provider? */
 export function isProviderFailureSentence(text: string | null | undefined): boolean;
+export function chatErrorLine(error: unknown, otherwise: string): string;
 export const PROVIDER_FAILURE_SENTENCE_STARTS: readonly string[];

@@ -31,6 +31,7 @@ import { isArchivableEarlierNotes, isArchivableNotes } from './services/meeting/
 import { applyResumeCarry, attachedPictures, fitResumedCallNames, isNotesPendingStatus, resumedPartAddedNothing, isResumePart, isSavedPartLine, mergeResumedMeeting, resumeMergeSuggestions, resumeBaseFrom, resumeCarryFrom, resumedSharedScreens, resumeMetadata, savedPartSpeakerIds, type MeetingSurfaceKind, type ResumeBase, type ResumeCarry, type ResumePart } from './services/meeting/meetingResume';
 import { applyNoteTemplate, noteTemplateById, type NoteTemplate } from './services/meeting/noteTemplates';
 import { setScreenshotMeeting, storeScreenshotTexts } from './services/screen/ScreenshotDescriptionStore';
+import { policyRefusal } from './security/refusal';
 const crypto = require('crypto');
 
 /** Longest a derived fallback title may be: the same bound as a generated one. */
@@ -869,10 +870,37 @@ export class MeetingPersistence {
      * Who writes the notes: the local model that is selected now, and it alone, also when another model is selected
      * before they are finished. Else the local model the meeting was held with (`heldWith`), and only then the Active Model.
      */
-    private notesModel(heldWith?: string): { ai: LLMHelper; localModel?: string } {
+    private notesModel(meetingId: string, heldWith?: string): { ai: LLMHelper; localModel?: string } {
         const localModel = this.selectedLocalModel() ?? heldWith;
-        const ai = localModel ? this.llmHelper.withLocalModel(localModel) : this.llmHelper;
+        const ai = this.keepingRefusals(meetingId, localModel ? this.llmHelper.withLocalModel(localModel) : this.llmHelper);
         return localModel ? { ai, localModel } : { ai };
+    }
+
+    /**
+     * Meeting id → what the network policy said when it refused the AI its notes were asked from. Not saved with the
+     * meeting: an address is approved at the next start, and then it is no longer true.
+     */
+    private refusals = new Map<string, string>();
+
+    /** Why nobody wrote a meeting's notes, if the network policy refused the AI's address. */
+    public notesRefusal(meetingId: string): string | null {
+        return this.refusals.get(meetingId) ?? null;
+    }
+
+    /** `ai`, for one more try at a meeting's notes. The steps that write them pass over a failed call. */
+    private keepingRefusals(meetingId: string, ai: LLMHelper): LLMHelper {
+        this.refusals.delete(meetingId);
+        if (!ai) return ai;
+        const generateMeetingSummary: LLMHelper['generateMeetingSummary'] = async (...call) => {
+            try {
+                return await ai.generateMeetingSummary(...call);
+            } catch (e) {
+                const said = policyRefusal(e);
+                if (said) this.refusals.set(meetingId, said);
+                throw e;
+            }
+        };
+        return Object.create(ai, { generateMeetingSummary: { value: generateMeetingSummary } });
     }
 
     private selectedLocalModel(): string | undefined {
@@ -1313,7 +1341,7 @@ export class MeetingPersistence {
         writer?: number,
     ): Promise<void> {
         // Before anything is waited for: Stop selects the Active Model again meanwhile.
-        const { ai, localModel } = this.notesModel(metadata?.localModel);
+        const { ai, localModel } = this.notesModel(meetingId, metadata?.localModel);
         const superseded = () => writer !== undefined && !this.isWriter(meetingId, writer);
         // Deleted (or all data cleared) while its notes were written (2026-12-24):
         // saveMeeting inserts a row that is gone, so the deleted meeting came back,
@@ -2702,7 +2730,7 @@ export class MeetingPersistence {
 
         try {
             const startedMs = Date.now();
-            const { ai } = this.notesModel(opts?.activeModel ? undefined : (details.detailedSummary as any)?.localModel);
+            const { ai } = this.notesModel(meetingId, opts?.activeModel ? undefined : (details.detailedSummary as any)?.localModel);
             const assembler = new MeetingContextAssembler(ai);
             const onDevice = ai.notesStayOnDevice?.() === true;
             const assembled = await assembler.assembleSummary({

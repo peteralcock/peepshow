@@ -1111,6 +1111,8 @@ interface Meeting {
         images?: string[];
     }>;
     summaryStatus?: MeetingSummaryStatus;
+    /** Why nobody wrote the notes, if the network policy refused the AI's address. */
+    notesRefusal?: string;
     /** What the user typed in the notes window during the meeting, exactly as typed. */
     userNotes?: string;
     /** What it was taken on (2026-11-02): decides where Resume lives (meetingResume.ts). None on older meetings. */
@@ -2561,7 +2563,7 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
                     setTemplatesNeedingPro((prev) => new Set(prev).add(picked.id));
                     setGatedTemplateName(picked.name);
                 } else setDetectedNeedsPro(true);
-            }
+            } else await reloadMeeting();   // with why, where main knows it (notesRefusal)
         } catch { /* swallow */ } finally { setIsRegenerating(false); }
     };
 
@@ -3290,6 +3292,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             >
                                 <p className="text-sm font-semibold text-text-primary mb-1">{t("Notes couldn't be generated")}</p>
                                 <p className="text-[12.5px] text-text-secondary leading-relaxed mb-4">
+                                    {meeting.notesRefusal && `${meeting.notesRefusal} `}
                                     {meeting.detailedSummary?.localModel
                                         ? t('You held this meeting with a local model, so only a local model is asked for its notes. Start it, then try again. Your Active Model can write them too. If it is a cloud model, it gets the transcript.')
                                         : t('The full transcript is saved — you can generate the notes again.')}
@@ -3484,6 +3487,7 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                                 </button>
                                             </p>
                                         )}
+                                        {meeting.notesRefusal && <p className="w-full text-[12.5px] text-text-secondary">{meeting.notesRefusal}</p>}
                                         {v3SummaryStatus && v3SummaryStatus !== 'completed' && (
                                             <span className="inline-flex items-center gap-1.5 text-[11px] text-amber-400">
                                                 <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />

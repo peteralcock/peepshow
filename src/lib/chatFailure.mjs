@@ -211,9 +211,24 @@ export function isProviderFailureSentence(text) {
   return PROVIDER_FAILURE_SENTENCE_STARTS.some((start) => s.startsWith(start));
 }
 
+/**
+ * The line under a chat whose answer failed: main's own sentence when it sent one, or rejected
+ * the call with one, else `otherwise`.
+ *
+ * @param {unknown} error
+ * @param {string} otherwise
+ * @returns {string}
+ */
+export function chatErrorLine(error, otherwise) {
+  const said = unwrap(text(error));
+  return isProviderFailureSentence(said) ? said : otherwise;
+}
+
 /** The fixed openings of those sentences. Checked against main's source by test. */
 export const PROVIDER_FAILURE_SENTENCE_STARTS = Object.freeze([
   "Peepshow's network policy blocked ",
+  'The selected local model did not answer: ',
+  'Failed to connect to Ollama: ',
   "I couldn't reach the AI provider",
   'The AI provider is rate-limiting requests right now.',
   'The AI provider is unreachable or overloaded right now',

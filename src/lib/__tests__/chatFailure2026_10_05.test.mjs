@@ -180,15 +180,16 @@ test("Natively's own plan running out is said as that, with no AI Providers butt
 test("the engine's own failure sentences are recognised, and still match main's source", () => {
   const electron = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../electron');
   const main = fs.readFileSync(path.join(electron, 'llm/providerErrorClassifier.ts'), 'utf8');
-  const policy = fs.readFileSync(path.join(electron, 'security/outboundPolicy.cjs'), 'utf8');
+  const others = ['security/outboundPolicy.cjs', 'llm/streamFallbackEngine.ts', 'LLMHelper.ts'].map((file) => fs.readFileSync(path.join(electron, file), 'utf8'));
   for (const start of PROVIDER_FAILURE_SENTENCE_STARTS) {
-    assert.ok(main.includes(start) || policy.includes(start), `main no longer says: ${start}`);
+    assert.ok([main, ...others].some((source) => source.includes(start)), `main no longer says: ${start}`);
     assert.equal(isProviderFailureSentence(`${start} and the rest of it.`), true);
   }
   // Every sentence providerFailureUserMessage can return is covered.
   const returned = [...main.matchAll(/return (?:transportSignal\s*\?\s*)?(["'])((?:I couldn't|The AI provider)[^\n]*?)\1;?/g)].map((m) => m[2]);
   assert.ok(returned.length >= 2, `found ${returned.length} sentences in main`);
   for (const sentence of returned) assert.equal(isProviderFailureSentence(sentence), true, sentence);
+  assert.ok(PROVIDER_FAILURE_SENTENCE_STARTS.includes('The selected local model did not answer: '), 'a local model has its own sentence');
   // An ordinary answer is never taken for one.
   for (const text of ['Use a token bucket.', 'The AI provider you pick matters less than the prompt.', '', null, undefined]) {
     assert.equal(isProviderFailureSentence(text), false, String(text));

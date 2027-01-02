@@ -164,6 +164,9 @@ export interface FallbackHooks {
    *  calls each one is told, then the error the attempt ended with. Not a call
    *  that was cancelled. Notification only. */
   onRungFailed?: (providerId: string, err: any) => void;
+  /** True when this error comes back every time (Peepshow's network policy):
+   *  the provider is not tried again, as after a wrong key. */
+  isRefusal?: (err: any) => boolean;
 }
 
 // Image-specific refusals: "this model cannot see images", from a real provider
@@ -716,7 +719,7 @@ export async function* runStreamingFallback(
           providerFatal = true;
           warn(`[${cfg.logPrefix}] ${provider.name}: model id retired upstream — demoted for ${Math.round(goneCooldownMs / 3600_000)}h pending rediscovery`);
           try { onModelGone(provider.id, provider.name, err); } catch { /* notification only */ }
-        } else if (cls === 'auth') {
+        } else if (cls === 'auth' || hooks.isRefusal?.(err)) {
           // Won't self-heal without a config change — open the breaker long.
           markUnhealthy(health, provider.id, cfg.authCooldownMs, now());
           providerFatal = true;

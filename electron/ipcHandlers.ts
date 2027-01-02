@@ -11617,6 +11617,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       endpoint: normalized || null,
       models,
       reachable: models.length > 0,
+      message: normalized ? outboundRefusal(normalized)?.message : undefined,
     };
   });
 
@@ -13349,6 +13350,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     } catch (error: any) { return { success: false, error: error.message }; }
   });
 
+  /** A gateway's address is saved. When the network policy refuses it, the answer says
+   *  what to approve: otherwise its list of models only stays empty. */
+  const gatewaySaved = (url: string): { success: true; message?: string } => {
+    const refused = url.trim() ? outboundRefusal(url.trim()) : null;
+    return refused ? { success: true, message: refused.message } : { success: true };
+  };
+
   safeHandle('set-litellm-config', async (_, config: { apiKey: string; baseURL: string; maxTokens?: number }) => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
@@ -13402,7 +13410,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         broadcastCredentialsChanged();
       }
 
-      return notOnDisk(newUrl, saved) ?? { success: true };
+      return notOnDisk(newUrl, saved) ?? gatewaySaved(newUrl);
     } catch (error: any) {
       console.error('Error saving LiteLLM config:', error);
       return { success: false, error: error.message };
@@ -13459,6 +13467,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       return models;
     } catch (error) {
       console.error('[IPC] refresh-litellm-models failed:', error);
+      if (policyRefusal(error)) throw error;
       return [];
     }
   });
@@ -13510,7 +13519,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         broadcastCredentialsChanged();
       }
 
-      return notOnDisk(newUrl, saved) ?? { success: true };
+      return notOnDisk(newUrl, saved) ?? gatewaySaved(newUrl);
     } catch (error: any) {
       console.error('Error saving 9Router config:', error);
       return { success: false, error: error.message };
@@ -13592,6 +13601,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       return models;
     } catch (error) {
       console.error('[IPC] refresh-ninerouter-models failed:', error);
+      if (policyRefusal(error)) throw error;
       return [];
     }
   });
@@ -18163,7 +18173,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     if (details && isNotesPendingStatus(details.summaryStatus) && appState.getIntelligenceManager()?.settleAbandonedNotes(id)) {
       return db.getMeetingDetails(id);
     }
-    return details;
+    const notesRefusal = details?.summaryStatus === 'failed' ? appState.getIntelligenceManager()?.notesRefusal(id) : null;
+    return notesRefusal ? { ...details, notesRefusal } : details;
   });
 
   // GLOBAL MEETING SEARCH V2 (Phase 9 wiring, behind global_search_v2_enabled).
@@ -18437,7 +18448,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     const ok = activeModel === true
       ? await mgr.regenerateMeetingSummary(id, { activeModel })
       : await mgr.regenerateMeetingSummary(id, { templateType, modeId, noteTemplateId, tone });
-    return { success: ok };
+    const error = ok ? null : mgr.notesRefusal(id);
+    return { success: ok, ...(error ? { error } : {}) };
   });
 
   // Meeting Notes V3 — regenerate ONLY the follow-up draft (cheap; no re-summarize).
@@ -19427,13 +19439,15 @@ export function initializeIpcHandlers(appState: AppState): void {
     const sinceMs = typeof opts?.sinceMs === 'number' && Number.isFinite(opts.sinceMs) ? opts.sinceMs : undefined;
     return _tracked(async () => {
       const phonePress = startPhonePress();
-      const text = await phonePress.run(() => pressStops.begin().run(() => appState.getIntelligenceManager().runLiveHelper(action, { sinceMs })));
+      let error: string | undefined;
+      const onFailed = (e: Error) => { error = errorText(e); };
+      const text = await phonePress.run(() => pressStops.begin().run(() => appState.getIntelligenceManager().runLiveHelper(action, { sinceMs, onFailed })));
       if (text) {
         try {
           if (!phonePress.answeredOnPhone) PhoneMirrorService.getInstance().publishAssistantMessage(crypto.randomUUID(), text, liveHelperLabel(action));
         } catch (_) {}
       }
-      return { text };
+      return { text, ...(error ? { error } : {}) };
     }, (r: any) => !r || r.text === null || r.text === undefined);
   });
 

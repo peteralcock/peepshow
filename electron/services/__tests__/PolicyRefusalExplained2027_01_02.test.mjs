@@ -3,7 +3,8 @@
 // The policy's sentence names the origin and the setting that approves it. The
 // AI libraries answer "Connection error." and keep the sentence in `cause`,
 // and the app then blamed the provider, the key or the connection. With only a
-// Groq key it said that no AI provider was set up.
+// Groq key it said that no AI provider was set up. A question about a picture
+// blamed the keys, and one to a server of the user's own said nothing at all.
 //
 // The compiled AI client with its real libraries, and the compiled calendar,
 // against the real policy, with none of it approved. What is refused is refused
@@ -67,21 +68,57 @@ const PROVIDERS = [
   ['Claude', 'claude-sonnet-4-6', 6, 'https://api.anthropic.com'],
   ['DeepSeek', 'deepseek-flash', 7, 'https://api.deepseek.com'],
   ['NVIDIA NIM', 'nvidia_nim/meta/llama-3.3-70b-instruct', 8, 'https://integrate.api.nvidia.com'],
+  ['a server of their own', 'mine', null, 'https://models.example'],
+  ['one on their own network', 'mine', null, 'http://192.168.1.20:1234'],
 ];
+/** The AI client with one key, or with one server of the user's own. */
+function clientFor(model, place, origin) {
+  const keys = []; keys[0] = undefined; keys[1] = false;
+  if (place !== null) keys[place] = KEY;
+  const ai = new LLMHelper(...keys);
+  ai.setModel(model, place !== null ? [] : [{ id: model, name: 'Mine', multimodal: true, curlCommand: `curl ${origin}/v1/chat/completions -H "Content-Type: application/json" -d '{"model":"m","messages":[{"role":"user","content":[{"type":"text","text":"{{TEXT}}"},{"type":"image_url","image_url":{"url":"data:image/png;base64,{{IMAGE_BASE64}}"}}]}]}'` }]);
+  return ai;
+}
+const picture = path.join(home, 'picture.png');
+fs.writeFileSync(picture, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'));
 
 describe('an AI provider that is not approved', { concurrency: true }, () => {
   for (const [name, model, place, origin] of PROVIDERS) {
     test(`${name}: the answer says to approve ${origin}`, { timeout: 30_000 }, async () => {
-      const keys = []; keys[0] = undefined; keys[1] = false; keys[place] = KEY;
-      const ai = new LLMHelper(...keys);
-      ai.setModel(model, []);
+      const ai = clientFor(model, place, origin);
       const error = await (async () => { for await (const token of ai.streamChat('Say hello')) assert.fail(`it answered: ${token}`); })().then(() => assert.fail('it ended without an error'), (thrown) => thrown);
       assert.equal(providerFailureUserMessage(error), sentence(origin));
       // The direct-ask notice: who could not be reached, and why.
       assert.deepEqual(describeDirectAssistFailure(error), { unreachable: true, detail: sentence(origin) });
       assert.equal(normalizeDirectAssistError(error).retryable, false, 'asking again cannot help');
     });
+    test(`${name}: so does the answer to a question about a past meeting`, { timeout: 30_000 }, async () => {
+      const ai = clientFor(model, place, origin);
+      let answer = '';
+      for await (const token of ai.streamChatWithGemini('What about the budget?', undefined, 'We spoke about the budget.')) answer += token;
+      assert.equal(answer, sentence(origin));
+    });
+    test(`${name}: and the answer to a question about a picture, which is not asked twice`, { timeout: 30_000 }, async () => {
+      const ai = clientFor(model, place, origin);
+      const tried = [];
+      const note = ai.noteAnsweringAi;
+      ai.noteAnsweringAi = function (signal, rung, ...rest) { tried.push(`${rung} ${rest[0]}`); return note.call(this, signal, rung, ...rest); };
+      let answer = '';
+      for await (const token of ai.streamChat('What is on the screen?', [picture])) answer += token;
+      assert.equal(answer, sentence(origin));
+      assert.deepEqual(tried, [...new Set(tried)]);
+    });
   }
+});
+
+test('a picture that only a server of their own may read says so too', { timeout: 30_000 }, async () => {
+  const settings = compiled('services/SettingsManager.js').SettingsManager.getInstance();
+  settings.setScreenUnderstandingMode('private_vision');
+  try {
+    let answer = '';
+    for await (const token of clientFor('mine', null, 'http://192.168.1.20:1234').streamChat('What is on the screen?', [picture])) answer += token;
+    assert.equal(answer, sentence('http://192.168.1.20:1234'));
+  } finally { settings.setScreenUnderstandingMode('vision_first'); }
 });
 
 test('a model that may not be downloaded says so', () => {
@@ -112,6 +149,50 @@ test('a calendar says so before the browser opens', async () => {
   // The sign-in is approved here, the events are not: signing in would lead nowhere.
   assert.equal(await reason(new MicrosoftCalendarProvider(deps).connect()), sentence('https://graph.microsoft.com'));
   assert.equal(await reason(new IcsCalendarProvider(deps).connect('https://calendar.example.com/private.ics')), sentence('https://calendar.example.com'));
+});
+
+/** Antigravity with these tokens stored. */
+function antigravity(tokens) {
+  const service = compiled('services/AntigravityService.js').AntigravityService.getInstance();
+  service.getCredentialsManager = () => ({ getAntigravityOAuthTokens: () => tokens, setAntigravityOAuthTokens: () => true, clearAntigravityOAuthTokens: () => true });
+  service.initialize();
+  return service;
+}
+test('the Antigravity sign-in says so before the browser opens', async () => {
+  const service = antigravity(null);
+  // Ends the sign-in if it opened a browser it should not have.
+  const poll = setInterval(() => { if (opened.length) { opened.pop(); service.cancelLogin(); } }, 20);
+  try {
+    await assert.rejects(service.startLogin(), { message: sentence('https://oauth2.googleapis.com') });
+    assert.equal(service.getStatus().error, sentence('https://oauth2.googleapis.com'), 'the card in Settings');
+  } finally { clearInterval(poll); service.dispose(); }
+});
+test('and so does a request to Antigravity once signed in', async () => {
+  const service = antigravity({ accessToken: 'made-up', refreshToken: 'made-up', expiresAt: Date.now() + 3_600_000, projectId: 'made-up' });
+  try {
+    await assert.rejects(service.getModels(true), { message: sentence('https://daily-cloudcode-pa.googleapis.com') });
+  } finally { service.dispose(); }
+});
+
+test('a re-ranker says so, and is not asked again in vain', async () => {
+  const { OpenRouterReranker } = compiled('services/reranking/OpenRouterReranker.js');
+  const { HOSTED_RERANK_PROVIDERS } = compiled('rag/hostedRerankProviders.js');
+  for (const { id, baseUrl } of [...Object.values(HOSTED_RERANK_PROVIDERS).filter((p) => p.id !== 'natively'), { id: 'custom', baseUrl: 'http://192.168.1.20:1234' }]) {
+    let asks = 0;
+    const reranker = new OpenRouterReranker({
+      providerId: id, baseUrl, getApiKey: () => 'made-up', getModel: () => 'm', fetchImpl: (...args) => { asks++; return fetch(...args); },
+    });
+    await assert.rejects(reranker.rerankOrThrow('budget', ['a', 'b']), { kind: 'network', message: sentence(new URL(baseUrl).origin) }, id);
+    assert.equal(asks, 1, id);
+  }
+});
+
+test('the test of an NVIDIA speech key says so, and opens no connection', async () => {
+  const { probeNvidiaNimStt } = compiled('audio/nvidiaNimSttProbe.js');
+  let opens = 0;
+  const open = () => { opens++; throw new Error('Name resolution failed for target dns:grpc.nvcf.nvidia.com:443'); };
+  assert.deepEqual(await probeNvidiaNimStt('made-up', undefined, open), { success: false, error: sentence('https://grpc.nvcf.nvidia.com') });
+  assert.equal(opens, 0);
 });
 
 test('sharing notes by link says so: the link is made on a server this build never asks', async () => {

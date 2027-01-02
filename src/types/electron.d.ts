@@ -378,8 +378,8 @@ export interface ElectronAPI {
   setOpenrouterApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; retrievalDeactivated?: boolean }>
   setFluxionConfig: (config: { apiKey?: string; protocol?: 'openai' | 'anthropic' }) => Promise<{ success: boolean; error?: string; message?: string; protocol?: 'openai' | 'anthropic'; protocolDetected?: boolean }>
   setAgentRouterApiKey: (apiKey: string) => Promise<{ success: boolean; error?: string; message?: string }>
-  setLitellmConfig: (config: { apiKey: string; baseURL: string; maxTokens?: number }) => Promise<{ success: boolean; error?: string }>
-  setNinerouterConfig: (config: { apiKey: string; baseURL: string; maxTokens?: number; thinking?: string }) => Promise<{ success: boolean; error?: string }>
+  setLitellmConfig: (config: { apiKey: string; baseURL: string; maxTokens?: number }) => Promise<{ success: boolean; error?: string; message?: string }>
+  setNinerouterConfig: (config: { apiKey: string; baseURL: string; maxTokens?: number; thinking?: string }) => Promise<{ success: boolean; error?: string; message?: string }>
   getAvailableNinerouterModels: () => Promise<string[]>
   refreshNinerouterModels: () => Promise<string[]>
   /** POSTs an unroutable model id: 401 means the key is wrong, anything else means it was accepted. */
@@ -595,7 +595,7 @@ export interface ElectronAPI {
   generateFollowUpQuestions: () => Promise<{ questions: string | null }>
   generateRecap: () => Promise<{ summary: string | null }>
   /** The overlay's live helpers: What did I miss?, Define, Sound smart. Streams like Recap and Clarify. */
-  generateLiveHelper?: (action: LiveHelperAction, opts?: { sinceMs?: number }) => Promise<{ text: string | null }>
+  generateLiveHelper?: (action: LiveHelperAction, opts?: { sinceMs?: number }) => Promise<{ text: string | null; error?: string }>
   runNoteRecipe?: (input: { recipeId: string; extra?: string; meetingId?: string | null; phase: 'live' | 'ended'; notes?: string }) => Promise<{ text: string | null; error?: string }>
   /** Settings › Overlay › Your buttons: rewrite the user's description into the button's contract (a fallback when no model answers). */
   compileCustomButton?: (input: { name: string; description: string }) => Promise<{ instruction: string; source: 'model' | 'fallback' }>

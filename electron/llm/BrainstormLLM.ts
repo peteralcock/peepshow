@@ -4,6 +4,7 @@ import { TINY_BRAINSTORM_PROMPT } from "./tinyPrompts";
 import { resolveSystemPrompt, tierForPromptTier, carriesCore } from "./promptSystem";
 import { withDiagramContract, withDiagramTurnBlock, type DiagramTurn } from "./diagramPromptSignals";
 import { buildQuickActionTurn, responseLanguageIsPinned } from "./quickActionTurn";
+import { policyRefusal } from "../security/refusal";
 
 /**
  * The active mode's Real-time prompt and whether that mode is a custom one.
@@ -125,6 +126,8 @@ export class BrainstormLLM {
             yield* this.llmHelper.streamChat(message, imagePaths, undefined, promptOverride, true);
         } catch (error) {
             console.error("[BrainstormLLM] Stream failed:", error);
+            // Nothing to do with the question: the engine reports it, with the address to approve.
+            if (policyRefusal(error)) throw error;
             yield BRAINSTORM_STREAM_FAILED;
         }
     }

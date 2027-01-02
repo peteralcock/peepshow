@@ -15,6 +15,7 @@ import { IntelligenceEngine } from './IntelligenceEngine';
 import { MeetingPersistence } from './MeetingPersistence';
 import { ScreenContext } from './services/screen/ScreenContextService';
 import { telemetryService } from './services/telemetry/TelemetryService';
+import { policyRefusal } from './security/refusal';
 
 // Re-export types for backward compatibility
 export type { TranscriptSegment, SuggestionTrigger, ContextItem } from './SessionTracker';
@@ -103,6 +104,10 @@ export class IntelligenceManager extends EventEmitter {
 
         for (const event of events) {
             this.engine.on(event, (...args: any[]) => {
+                // The overlay and the phone get an error's message only, and a library keeps what
+                // our network policy said in its cause.
+                const refusal = event === 'error' ? policyRefusal(args[0]) : null;
+                if (refusal) args[0] = new Error(refusal, { cause: args[0] });
                 this.emit(event, ...args);
             });
         }
@@ -380,7 +385,7 @@ export class IntelligenceManager extends EventEmitter {
     }
 
     /** What did I miss?, Define, Sound smart (llm/liveHelpers.ts). */
-    async runLiveHelper(action: import('./llm/liveHelpers').LiveHelperAction, opts?: { sinceMs?: number }): Promise<string | null> {
+    async runLiveHelper(action: import('./llm/liveHelpers').LiveHelperAction, opts?: { sinceMs?: number; onFailed?: (error: Error) => void }): Promise<string | null> {
         return this.engine.runLiveHelper(action, opts);
     }
 
@@ -516,6 +521,11 @@ export class IntelligenceManager extends EventEmitter {
     /** Regenerate V3 notes for a saved meeting (optionally with a different mode/tone). */
     async regenerateMeetingSummary(meetingId: string, opts?: { templateType?: string; modeId?: string; noteTemplateId?: string | null; tone?: 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style'; activeModel?: boolean }): Promise<boolean> {
         return this.persistence.regenerateSavedMeeting(meetingId, opts);
+    }
+
+    /** Why nobody wrote a meeting's notes, if the network policy refused the AI's address. */
+    notesRefusal(meetingId: string): string | null {
+        return this.persistence.notesRefusal(meetingId);
     }
 
     /** Settle a meeting whose notes read "being written" with no pass writing them (#778). True when the row changed. */

@@ -9356,15 +9356,18 @@ export class IntelligenceEngine extends EventEmitter {
      *
      * `sinceMs`: the user's last interaction with the overlay before this
      * press, for What did I miss? (held between 3 and 20 minutes back).
+     * `onFailed`: the same failure for a window that shows the answer itself
+     * (the notepad); the error event goes to the overlay.
      */
-    async runLiveHelper(action: LiveHelperAction, opts: { sinceMs?: number } = {}): Promise<string | null> {
+    async runLiveHelper(action: LiveHelperAction, opts: { sinceMs?: number; onFailed?: (error: Error) => void } = {}): Promise<string | null> {
         const shownAs = liveHelperDisplayKind(action);
+        const failed = (error: Error): void => { this.emit('error', error, shownAs); opts.onFailed?.(error); };
         this.setMode(shownAs);
         let generationId: number | null = null;
         try {
             if (!this.liveHelperLLM) {
                 this.setMode('idle');
-                this.emit('error', new Error('This needs an AI model. Add one in Settings, then try again.'), shownAs);
+                failed(new Error('This needs an AI model. Add one in Settings, then try again.'));
                 return null;
             }
 
@@ -9405,7 +9408,7 @@ export class IntelligenceEngine extends EventEmitter {
             if (aborted || this.currentGenerationId !== generationId) return null;
             if (!full.trim() && this.currentGenerationId === generationId) {
                 this.setMode('idle');
-                this.emit('error', new Error('Nothing came back. Try again.'), shownAs);
+                failed(new Error('Nothing came back. Try again.'));
                 return null;
             }
             if (full && this.currentGenerationId === generationId) {
@@ -9425,7 +9428,7 @@ export class IntelligenceEngine extends EventEmitter {
             return full;
         } catch (error) {
             if (generationId !== null && this.currentGenerationId !== generationId) return null;
-            this.emit('error', error as Error, shownAs);
+            failed(error as Error);
             this.setMode('idle');
             return null;
         }

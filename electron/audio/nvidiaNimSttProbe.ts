@@ -1,5 +1,6 @@
 import { NVIDIA_NIM_STT_MODEL_CONFIG, DEFAULT_NVIDIA_NIM_STT_MODEL } from './nvidiaNimSttModels';
-import { createNvcfStreamingRecognize } from './rivaProto';
+import { createNvcfStreamingRecognize, NVCF_GRPC_TARGET } from './rivaProto';
+import { outboundRefusal } from '../security/refusal';
 
 const PROBE_TIMEOUT_MS = 15000;
 /** 100ms of silence at 16 kHz mono 16-bit — enough to open a real session. */
@@ -20,6 +21,9 @@ export async function probeNvidiaNimStt(
     model: string = DEFAULT_NVIDIA_NIM_STT_MODEL,
     openStream: typeof createNvcfStreamingRecognize = createNvcfStreamingRecognize,
 ): Promise<{ success: boolean; error?: string }> {
+    // gRPC only says that the name could not be resolved.
+    const refused = outboundRefusal(`https://${NVCF_GRPC_TARGET}`);
+    if (refused) return { success: false, error: refused.message };
     const config = NVIDIA_NIM_STT_MODEL_CONFIG[model] || NVIDIA_NIM_STT_MODEL_CONFIG[DEFAULT_NVIDIA_NIM_STT_MODEL];
     let stream: any;
     try {

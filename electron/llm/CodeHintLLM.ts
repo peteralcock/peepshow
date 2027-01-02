@@ -2,6 +2,7 @@ import { LLMHelper } from "../LLMHelper";
 import { CODE_HINT_PROMPT, buildCodeHintMessage } from "./prompts";
 import { TINY_CODE_HINT_PROMPT } from "./tinyPrompts";
 import { resolveSystemPrompt, tierForPromptTier } from "./promptSystem";
+import { policyRefusal } from "../security/refusal";
 
 /** Shown when the provider call fails; it is not a hint, so it is never recorded as one. */
 export const CODE_HINT_STREAM_FAILED = "I couldn't analyze the screenshot. Make sure your code is visible and try again.";
@@ -82,6 +83,8 @@ export class CodeHintLLM {
             );
         } catch (error) {
             console.error("[CodeHintLLM] Stream failed:", error);
+            // Nothing to do with the screenshot: the engine reports it, with the address to approve.
+            if (policyRefusal(error)) throw error;
             yield CODE_HINT_STREAM_FAILED;
         }
     }

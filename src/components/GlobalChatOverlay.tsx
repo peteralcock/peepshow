@@ -12,6 +12,7 @@ import '../ui-components/LiquidGlassButton.css';
 import { LiquidGlassButton } from '../ui-components/LiquidGlassButton';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { stripGistTrailer, splitGistLineStreaming } from '../lib/displayMarkup';
+import { chatErrorLine } from '../lib/chatFailure.mjs';
 import { renderChatMarkdown } from './chatMarkdown';
 import { copyText } from '../lib/copyText';
 
@@ -379,7 +380,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                 if (!isGlobal(data)) return;   // F-122
                 console.error('[GlobalChat] RAG stream error:', data.error);
                 setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
-                setErrorMessage("Couldn't get a response. Please try again.");
+                setErrorMessage(chatErrorLine(data.error, "Couldn't get a response. Please try again."));
                 setChatState('error');
                 streamBuffer.reset();
                 tokenCleanup?.();
@@ -489,7 +490,7 @@ const GlobalChatOverlay: React.FC<GlobalChatOverlayProps> = ({
                     if (typeof meta?.streamId === 'number' && adoptedStreamId !== null && meta.streamId !== adoptedStreamId) return;
                     console.error('[GlobalChat] Gemini stream error:', error);
                     setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
-                    setErrorMessage("Couldn't get a response. Please check your settings.");
+                    setErrorMessage(chatErrorLine(error, "Couldn't get a response. Please check your settings."));
                     setChatState('error');
                     streamBuffer.reset();
                     oldTokenCleanup?.();

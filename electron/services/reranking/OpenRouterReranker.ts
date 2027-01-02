@@ -39,6 +39,7 @@
 import { e2eLocalTestHeaderFor } from '../../rag/e2eLocalTest';
 import { nativelyIdentityHeaders } from '../nativelyIdentity';
 import { userRunAi } from '../telemetry/userRunAi.mjs';
+import { policyRefusal } from '../../security/refusal';
 import type { RerankSeamPort } from './RerankerRegistry';
 
 const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
@@ -209,7 +210,7 @@ export class OpenRouterReranker implements RerankSeamPort {
     const model = (this.options.getModel() || '').trim();
     const apiKey = (this.options.getApiKey() || '').trim();
 
-    const fail = (kind: RerankFailureKind, httpStatus?: number): never => {
+    const fail = (kind: RerankFailureKind, httpStatus?: number, refusal?: string): never => {
       const stats: RerankRequestStats = {
         model, requestLatencyMs: now() - startedAt, candidateCount: passages.length,
         ok: false, failure: kind, httpStatus,
@@ -218,7 +219,7 @@ export class OpenRouterReranker implements RerankSeamPort {
       this.options.onStats?.(stats);
       // This class speaks to every hosted reranker; the sentence names the one that was asked.
       const asked = { jina: 'Jina', voyage: 'Voyage', natively: 'Natively', custom: 'Your server' }[this.options.providerId ?? ''];
-      throw new OpenRouterRerankError(kind, asked ? describeFailure(kind, model).replaceAll('OpenRouter', asked) : describeFailure(kind, model), httpStatus);
+      throw new OpenRouterRerankError(kind, refusal ?? (asked ? describeFailure(kind, model).replaceAll('OpenRouter', asked) : describeFailure(kind, model)), httpStatus);
     };
 
     const isAnonymousAllowed = this.options.allowAnonymousApiKey || this.options.providerId === 'custom';
@@ -254,6 +255,9 @@ export class OpenRouterReranker implements RerankSeamPort {
           signal: AbortSignal.timeout(remaining),
         });
       } catch (e: any) {
+        // The network policy refuses it every time, and says what to approve.
+        const refusal = policyRefusal(e);
+        if (refusal) return fail('network', undefined, refusal);
         const timedOut = e?.name === 'TimeoutError' || e?.name === 'AbortError';
         // A retry only makes sense if there is time left to use it.
         if (!timedOut && attempt < MAX_RETRIES && deadline - now() > RETRY_BASE_DELAY_MS * 2) {

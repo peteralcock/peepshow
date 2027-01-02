@@ -668,7 +668,7 @@ export const RerankerSettings: React.FC<RerankerSettingsProps> = ({ renderParts 
             setCustomSaved(true);
             setTimeout(() => setCustomSaved(false), 3000);
             if (customEndpointDraft.trim() && !r.reachable) {
-                setCustomNote(t('Saved, but no reranking models were found there. Check that the server is running and serving a reranking API.'));
+                setCustomNote(r.message || t('Saved, but no reranking models were found there. Check that the server is running and serving a reranking API.'));
             }
             if (r.models) setCustomModels(r.models);
             await refreshStatus();

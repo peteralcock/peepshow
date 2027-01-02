@@ -34,6 +34,7 @@ import { useResolvedTheme } from '../../hooks/useResolvedTheme';
 import { AGENTROUTER_REFERRAL_URL, FLUXION_REFERRAL_URL } from '../../lib/partnerLinks';
 import { isKnownFastModel } from '../../lib/fastModelHint.mjs';
 import { compareCredentialStores, credentialStoreName, describeResolveFailure, formatSavedAt } from '../../lib/credentialStoresConflict.mjs';
+import { policyRefusal } from '../../lib/policyRefusal.mjs';
 import { LiquidGlassBadge } from '../../ui-components/LiquidGlassBadge';
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -4582,11 +4583,13 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     // this is how the user picks up models added to the proxy since.
     const handleRefreshLitellmModels = async () => {
         setIsRefreshingLitellm(true);
+        setKeyWriteError(prev => ({ ...prev, litellm: '' }));
         try {
             const models = await window.electronAPI?.refreshLiteLLMModels?.();
             setLitellmModels(Array.isArray(models) ? models.filter(Boolean) : []);
         } catch (e) {
             console.error('Failed to refresh LiteLLM models:', e);
+            setKeyWriteError(prev => ({ ...prev, litellm: policyRefusal(e) ?? '' }));
         } finally {
             setIsRefreshingLitellm(false);
         }
@@ -5067,6 +5070,8 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 setSavedStatus(prev => ({ ...prev, ninerouter: true }));
                 setHasStoredKey(prev => ({ ...prev, ninerouter: true }));
                 setNinerouterApiKey('');
+                // Saved, but the network policy refuses the address: what to approve.
+                setKeyWriteError(prev => ({ ...prev, ninerouter: result.message ?? '' }));
                 window.electronAPI?.getAvailableNinerouterModels?.()
                     .then((models) => setNinerouterModels(Array.isArray(models) ? models.filter(Boolean) : []))
                     .catch(() => setNinerouterModels([]));
@@ -5108,11 +5113,13 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
 
     const handleRefreshNinerouterModels = async () => {
         setIsRefreshingNinerouter(true);
+        setKeyWriteError(prev => ({ ...prev, ninerouter: '' }));
         try {
             const models = await window.electronAPI?.refreshNinerouterModels?.();
             setNinerouterModels(Array.isArray(models) ? models.filter(Boolean) : []);
         } catch (e) {
             console.error('Failed to refresh 9Router models:', e);
+            setKeyWriteError(prev => ({ ...prev, ninerouter: policyRefusal(e) ?? '' }));
         } finally {
             setIsRefreshingNinerouter(false);
         }
@@ -5168,6 +5175,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                 setSavedStatus(prev => ({ ...prev, litellm: true }));
                 setHasStoredKey(prev => ({ ...prev, litellm: true }));
                 setLitellmApiKey('');
+                setKeyWriteError(prev => ({ ...prev, litellm: result.message ?? '' })); // refused by the network policy
                 window.electronAPI?.getAvailableLiteLLMModels?.()
                     .then((models) => setLitellmModels(Array.isArray(models) ? models.filter(Boolean) : []))
                     .catch(() => setLitellmModels([]));

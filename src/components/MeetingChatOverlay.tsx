@@ -8,6 +8,7 @@ import { genMessageId } from '../utils/messageId';
 import { NativelyWordmark } from './NativelyWordmark';
 import { useResolvedTheme } from '../hooks/useResolvedTheme';
 import { splitGistLineStreaming } from '../lib/displayMarkup';
+import { chatErrorLine } from '../lib/chatFailure.mjs';
 // .lg-bubble.lg-bubble-lavender (your questions), imported here so the chat
 // does not depend on MeetingDetails having loaded the stylesheet first.
 import '../ui-components/LiquidGlassButton.css';
@@ -342,7 +343,7 @@ const MeetingChatOverlay: React.FC<MeetingChatOverlayProps> = ({
                 if (!isThisMeeting(data)) return;   // F-122
                 console.error('[MeetingChat] RAG stream error:', data.error);
                 setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
-                setErrorMessage("Couldn't get a response. Please try again.");
+                setErrorMessage(chatErrorLine(data.error, "Couldn't get a response. Please try again."));
                 setChatState('error');
                 streamBuffer.reset();
                 tokenCleanup?.();
@@ -425,7 +426,7 @@ ${contextString}`;
                         if (typeof meta?.streamId === 'number' && adoptedStreamId !== null && meta.streamId !== adoptedStreamId) return;
                         console.error('[MeetingChat] Gemini stream error (fallback):', error);
                         setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
-                        setErrorMessage("Couldn't get a response. Please check your settings.");
+                        setErrorMessage(chatErrorLine(error, "Couldn't get a response. Please check your settings."));
                         setChatState('error');
                         streamBuffer.reset();
                         oldTokenCleanup?.();
@@ -496,7 +497,7 @@ ${contextString}`;
                     if (typeof meta?.streamId === 'number' && adoptedStreamId !== null && meta.streamId !== adoptedStreamId) return;
                     console.error('[MeetingChat] Gemini stream error:', error);
                     setMessages(prev => prev.filter(msg => msg.id !== assistantMessageId));
-                    setErrorMessage("Couldn't get a response. Please check your settings.");
+                    setErrorMessage(chatErrorLine(error, "Couldn't get a response. Please check your settings."));
                     setChatState('error');
                     streamBuffer.reset();
                     oldTokenCleanup?.();
