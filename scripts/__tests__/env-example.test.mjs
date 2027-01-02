@@ -5,6 +5,8 @@
 //     "your_gemini_api_key_here", and Settings does not show a key that comes from here.
 //   - It set the memory server's address, which then won over the one in Settings.
 //   - It asked for speech keys and a default model that nothing reads.
+//   - It turned Ollama on, so that the app put another installed model in place of the one
+//     chosen in Settings when that one had been removed.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,9 +17,8 @@ import { parseEnv } from 'node:util';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const template = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
 
-test('the template sets nothing but where Ollama is', () => {
-  const set = Object.entries(parseEnv(template)).filter(([, value]) => value).map(([name]) => name);
-  assert.deepEqual(set.sort(), ['OLLAMA_MODEL', 'OLLAMA_URL', 'USE_OLLAMA']);
+test('the template sets nothing', () => {
+  assert.deepEqual(Object.entries(parseEnv(template)).filter(([, value]) => value), []);
 });
 
 test('the app reads every variable the template names', () => {

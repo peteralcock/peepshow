@@ -1,4 +1,4 @@
-> **Peepshow.** This project is based on Natively, originally developed by Natively AI Private Limited. It is an unofficial fork that turns off the official app's tracking, updates and servers: see [Peepshow privacy hardening](docs/PEEPSHOW_PRIVACY_HARDENING.md) for what it connects to and how to run it. Everything below is the official Natively README: its prices, free trial, hosted API, downloads, the repository it clones and usage statistics do not apply here.
+> **Peepshow.** This project is based on Natively, originally developed by Natively AI Private Limited. It is an unofficial fork that turns off the official app's tracking, updates and servers: see [Peepshow privacy hardening](docs/PEEPSHOW_PRIVACY_HARDENING.md) for what it connects to and how to run it. Everything below is the official Natively README: its prices, free trial, hosted API, downloads, the repository it clones, its set-up steps and usage statistics do not apply here. Nor do other providers step in while a local model is selected.
 
 <div align="center">
   <img src="assets/icon.png" width="150" alt="Natively AI Assistant Logo">
