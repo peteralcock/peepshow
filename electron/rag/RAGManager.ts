@@ -591,6 +591,17 @@ export class RAGManager {
         await this.liveIndexer.stop({ flush: false });
     }
 
+    /**
+     * "Do not save meetings" was switched on, maybe while a meeting runs: what of it
+     * is in the database file goes now, not only at Stop. The app can be quit before.
+     */
+    async forgetUnsavedMeeting(): Promise<void> {
+        const meetingId = this.liveIndexer.getActiveMeetingId();
+        if (!meetingId || this.isMeetingKept()) return;
+        await this.liveIndexer.stop({ flush: false });
+        this.deleteMeetingData(meetingId);
+    }
+
     // Process-wide, like _jobGuards: a manager constructed while a meeting is
     // running must still see that meeting.
     private get _meetingLive(): boolean {

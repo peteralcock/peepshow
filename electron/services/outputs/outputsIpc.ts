@@ -17,7 +17,7 @@ import type {
 import { ConnectionsStore } from './connectionsStore';
 import { STORE_UNREADABLE, ShareLinkStore, ShareLinks, ShareStoreUnreadable, sharePayload } from './shareLink';
 import { nativelyApiBase } from '../nativelyApiBase';
-import { observeMeetingDeletes } from '../../db/meetingDeleteObservers';
+import { observeMeetingDeletes, type GoneMeetings } from '../../db/meetingDeleteObservers';
 import { buildNotesDocument, type NotesDocument } from './notesDocument';
 import { buildNotesHtml } from './htmlExport';
 import { NOTES_EXPORT_FILTERS, defaultExportPath, notesFileStem, withExportExtension, type NotesExportFormat } from './exportFiles';
@@ -34,7 +34,7 @@ import { CRM_LABELS, CrmSendSession, crmCandidates, crmSendSummary, matchAttende
 import { ENRICHMENT_LABEL, enrichmentFacts, lookupAttendees, lookupCompany, testEnrichment } from './enrichment';
 import { companyDomainForEmail, isFreeMailDomain } from '../organise/people';
 import { mcpClientSnippets, mcpUrl, newMcpToken, randomMcpPort, startMcpServer, type MeetingSource, type RunningMcpServer } from './mcpServer';
-import { WritingStyleService, migrateLegacyStyleFile, removeModeStyleFile, type StyleModelCall } from './writingStyle';
+import { WritingStyleService, migrateLegacyStyleFile, modesWithStyleFile, removeModeStyleFile, type StyleModelCall } from './writingStyle';
 import { applyFollowUpEdit, currentDraft, followUpSample } from './followUpEdit';
 import { safeDiagramFileStem, saveDialogPlacement, uniqueDiagramFileName } from '../diagram/diagramExport';
 import { nativePromptsBlocked } from '../stealthPromptGate';
@@ -99,6 +99,16 @@ export function getWritingStyleService(modeId: string): WritingStyleService {
 export function forgetWritingStyleForMode(modeId: string): void {
     styles.delete(modeId);
     removeModeStyleFile(app.getPath('userData'), modeId);
+}
+
+/** Meetings were deleted: the follow-ups learned from them go, in every mode and in the old file for all modes. */
+export function forgetLearnedFollowUps(gone: GoneMeetings): void {
+    const dir = app.getPath('userData');
+    // Those in use first: they hold what their file holds, and write it.
+    const files = modesWithStyleFile(dir).map((modeId) => new WritingStyleService({ dir, modeId }));
+    for (const svc of [...styles.values(), ...files, new WritingStyleService({ dir })]) {
+        try { svc.forgetFollowUps(gone); } catch (e: any) { console.warn('[WritingStyle] A learned follow-up could not be removed:', e?.code || e?.name); }
+    }
 }
 
 /** The mode a saved meeting ran under, from its notes; its follow-ups use that mode's style. */

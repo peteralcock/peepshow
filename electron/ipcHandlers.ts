@@ -9861,6 +9861,9 @@ export function initializeIpcHandlers(appState: AppState): void {
         win.webContents.send('meeting-retention-changed', retention);
       }
     });
+    if (retention === 'never') {
+      await appState.getRAGManager()?.forgetUnsavedMeeting().catch((e: any) => console.warn('[IPC] The running meeting could not be taken out of the search index:', e?.message));
+    }
     return { success: true };
   });
 

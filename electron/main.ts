@@ -1428,7 +1428,8 @@ import { ThemeManager } from "./ThemeManager"
 import { RAGManager } from "./rag/RAGManager"
 import { DatabaseManager } from "./db/DatabaseManager"
 import { observeMeetingDeletes } from "./db/meetingDeleteObservers"
-import { forgetInNotesBackups, writeNotesBackup } from "./services/meeting/notesBackups"
+import { writeNotesBackup } from "./services/meeting/notesBackups"
+import { forgetCopiesOfLostMeetings, letCopiesGoWithTheirMeeting } from "./services/meeting/meetingCopies"
 import { isSpokenSavedLine } from "./intelligence/savedTranscriptOrigin"
 import { buildSummaryTextForSearch } from "./rag/summaryTextForSearch"
 
@@ -2680,11 +2681,8 @@ export class AppState {
       commit: () => require('./services/HindsightManager').HindsightManager.getInstance().meetingsDeleted(target),
       abort: () => {},
     }));
-    // And so do the copies of the notes from before a clean-up.
-    observeMeetingDeletes((target) => ({
-      commit: () => forgetInNotesBackups(path.join(app.getPath('userData'), 'backups'), target),
-      abort: () => {},
-    }));
+    // And so are the copies that the app keeps beside the database.
+    letCopiesGoWithTheirMeeting();
 
     // Prime the optional Hindsight long-term-memory server health cache (settings/env
     // config; Noop when unconfigured). Fire-and-forget — never blocks startup.
@@ -13801,6 +13799,8 @@ if (process.env.THINKING_MATRIX === '1') {
       console.warn('[Main] Placeholder notes cleanup skipped:', e?.message);
     }
   }, 9000);
+  // Once, after both clean-ups have made their copies: those of meetings that an earlier version deleted.
+  setTimeout(() => forgetCopiesOfLostMeetings(DatabaseManager.getInstance()), 12_000);
 
   // Initialize CalendarManager
   try {

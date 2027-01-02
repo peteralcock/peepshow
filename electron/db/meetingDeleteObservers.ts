@@ -14,6 +14,8 @@
 // No database access here, so importing it never opens one.
 
 export type MeetingDeleteTarget = { ids: string[] } | 'all';
+/** For what is kept beside the database: all of it, or that of the meetings this names. */
+export type GoneMeetings = 'all' | ((meetingId: string) => boolean);
 
 export interface MeetingDeleteHandle {
     commit(): void;

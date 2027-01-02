@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import type { WritingSampleInfo, WritingStyleStatus } from '../../../src/types/meetingOutputs';
+import type { GoneMeetings } from '../../db/meetingDeleteObservers';
 import { readTextFileSync, writeFileAtomicSync } from './atomicFile';
 
 /** The global file from before styles were per mode; only read to migrate it. */
@@ -52,6 +53,13 @@ export function migrateLegacyStyleFile(dir: string, modeId: string): boolean {
         console.warn('[WritingStyle] Could not move the old style to General:', e?.code || 'rename failed');
         return false;
     }
+}
+
+/** The modes that have a style file, each as an id that leads to its file. */
+export function modesWithStyleFile(dir: string): string[] {
+    let names: string[];
+    try { names = fs.readdirSync(dir); } catch { return []; }
+    return names.flatMap((name) => name.match(/^writing_style\.mode-([A-Za-z0-9_-]+)\.json$/)?.[1] ?? []);
 }
 
 /** Forgets a deleted mode's samples. */
@@ -368,6 +376,13 @@ export class WritingStyleService {
         this.write({ ...d, samples: d.samples.filter((s) => s.id !== id) });
     }
 
+    /** The follow-ups of deleted meetings go, and the style that may have been read out of them. */
+    forgetFollowUps(gone: GoneMeetings): void {
+        const d = this.load();
+        const samples = d.samples.filter((s) => s.source !== 'followup' || (gone !== 'all' && !(s.key && gone(s.key))));
+        if (samples.length < d.samples.length) this.write({ version: 1, samples });
+    }
+
     /**
      * A follow-up the user copied or sent. Kept only when they changed the draft:
      * text the model wrote unedited says nothing about how the user writes.
@@ -399,7 +414,11 @@ export class WritingStyleService {
             try { modelPart = validateModelProfile(await call(buildStyleProfilePrompt(d.samples, stats))); } catch { modelPart = null; }
         }
         const profile: StyleProfile = modelPart ? { ...base, ...modelPart } : base;
-        this.write({ ...this.read(), profile: { ...profile, derivedAt: this.now(), samplesKey: samplesKey(d.samples) } });
+        // Not kept when a sample has gone meanwhile: what was read out of it goes too.
+        const now = this.read();
+        if (d.samples.every((s) => now.samples.some(({ id }) => id === s.id))) {
+            this.write({ ...now, profile: { ...profile, derivedAt: this.now(), samplesKey: samplesKey(d.samples) } });
+        }
         return profile;
     }
 

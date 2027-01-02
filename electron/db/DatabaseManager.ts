@@ -207,7 +207,6 @@ export class DatabaseManager {
      */
     public checkpoint(): void {
         if (!this.db) return;
-        if (this.getAppState(DatabaseManager.DELETED_TEXT_GONE_KEY) !== '1') this.rewriteFile();
         try {
             this.db.pragma('wal_checkpoint(TRUNCATE)');
         } catch (e: any) {
@@ -220,12 +219,17 @@ export class DatabaseManager {
 
     /**
      * What was deleted before deletes overwrote (secure_delete in init) can still be
-     * read in the file's free space. A rewrite leaves it out. Measured: about 4 ms for
-     * each MB, so it is done once, when the app quits (checkpoint), and after "clear
-     * all data", when the file is small. Interrupted, it changes nothing.
+     * read in the file's free space. A rewrite leaves it out. Measured: about 4 ms and
+     * 2 MB of free disk for each MB (a copy, and the log that puts it in place). So it
+     * is done once, at the end of a quit (close), and after "clear all data", when
+     * there is little to copy. Interrupted, it changes nothing.
      */
     private rewriteFile(): void {
         try {
+            const [pages, unused, size] = ['page_count', 'freelist_count', 'page_size'].map((name) => this.db!.pragma(name, { simple: true }) as number);
+            const needed = 2 * (pages - unused) * size;
+            const disk = fs.statfsSync(path.dirname(this.dbPath));
+            if (disk.bavail * disk.bsize < needed) throw new Error(`it needs ${Math.ceil(needed / 1e6)} MB free`);
             this.db!.exec('VACUUM');
             this.setAppState(DatabaseManager.DELETED_TEXT_GONE_KEY, '1');
         } catch (e: any) {
@@ -246,6 +250,7 @@ export class DatabaseManager {
     public close(): void {
         this.cancelScheduledVecRebuilds();
         if (!this.db) return;
+        if (this.getAppState(DatabaseManager.DELETED_TEXT_GONE_KEY) !== '1') this.rewriteFile();
         try {
             this.db.pragma('wal_checkpoint(TRUNCATE)');
         } catch { /* best-effort */ }
@@ -4548,6 +4553,16 @@ export class DatabaseManager {
             return rows.map((r) => ({ id: r.id, summaryJson: r.summary_json || '{}' }));
         } catch (error) {
             console.error('[DatabaseManager] listMeetingSummariesMentioning failed:', error);
+            return [];
+        }
+    }
+
+    /** The ids of every saved meeting; none when the database cannot be read. */
+    public listMeetingIds(): string[] {
+        try {
+            return (this.db?.prepare('SELECT id FROM meetings').all() as Array<{ id: string }> | undefined ?? []).map((r) => r.id);
+        } catch (error) {
+            console.error('[DatabaseManager] listMeetingIds failed:', error);
             return [];
         }
     }

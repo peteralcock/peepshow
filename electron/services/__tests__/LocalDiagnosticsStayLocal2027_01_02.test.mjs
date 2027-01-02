@@ -79,6 +79,20 @@ test('an error that ends the app is recorded: what and where, never its text', (
   assert.doesNotMatch(JSON.stringify(said), /salary/);
 });
 
+// The profile folder is the official app's. What that app had not sent yet must
+// not lie there for good: errors, usage events, and the transcripts of meetings
+// that its user had agreed to share.
+test('what the official app left waiting to be sent is deleted at the start, and nothing else', () => {
+  const waiting = ['telemetry_outbox.json', 'funnel_queue.json', 'training-outbox/meeting-1.json'];
+  for (const name of [...waiting, 'settings.json']) {
+    fs.mkdirSync(path.dirname(path.join(userData, name)), { recursive: true });
+    fs.writeFileSync(path.join(userData, name), '{}');
+  }
+  const there = () => [...waiting, 'training-outbox', 'settings.json'].filter((name) => fs.existsSync(path.join(userData, name)));
+  require(compiled('services/telemetry/desktopRelay.js')).startDesktopRelay();
+  assert.deepEqual(there(), ['settings.json']);
+});
+
 test('main records from the start of each launch: the setting that reads "off" here is about sending', () => {
   const main = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
   const at = main.indexOf('telemetryService.configure({\n      userDataPath,');

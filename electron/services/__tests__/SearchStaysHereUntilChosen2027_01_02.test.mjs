@@ -124,6 +124,15 @@ describe('the switch "Cloud embeddings"', () => {
   });
 });
 
+test('"Do not save meetings", switched on during a meeting, takes what was said out of the index at once', async () => {
+  const asked = [];
+  search.forgetUnsavedMeeting = async () => { asked.push(settings.get('meetingRetention')); };
+  try {
+    for (const choice of ['never', 'forever']) assert.deepEqual(await quiet(() => invoke('set-meeting-retention', choice)), { success: true });
+    assert.deepEqual(asked, ['never'], 'once that is stored, and not when meetings are to be saved again');
+  } finally { settings.set('meetingRetention', undefined); }
+});
+
 describe('a provider whose address is not approved', () => {
   const withPolicy = async (run) => {
     globalThis[POLICY] = createOutboundPolicy('');
