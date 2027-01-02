@@ -1,8 +1,10 @@
 // electron/services/__tests__/FunnelRunEnd2026_11_14.test.mjs
 //
-// app_run_ended: the next launch reports, once, how the previous run ended,
-// read from the lifecycle marker it left. Drives the REAL compiled
-// FunnelTelemetry (with the tracker bundled into it) against a fresh userData.
+// app_run_ended: an official build tells the vendor at its next launch how the
+// previous run ended, read from the lifecycle marker it left. Peepshow tells
+// nobody: a run that did not end the normal way goes into the log on this
+// computer only (previous_run). Drives the REAL compiled FunnelTelemetry (with
+// the tracker bundled into it) against a fresh userData.
 //
 // Run: npm run build:electron && ELECTRON_RUN_AS_NODE=1 npx electron --test electron/services/__tests__/FunnelRunEnd2026_11_14.test.mjs
 
@@ -59,8 +61,10 @@ function load({ packaged = true, settings, env = {}, state, marker, userData = f
   // token for a solved one. `server` lets a case change how the server answers.
   const registrations = [];
   const server = { funnelStatus: 200, tokens: 0 };
+  const requests = []; // every one, whatever it carries
   globalThis.fetch = async (url, init) => {
     const u = String(url);
+    requests.push(u);
     const body = JSON.parse(init.body);
     if (u.endsWith('/challenge')) {
       registrations.push({ url: u, body, headers: init.headers });
@@ -77,7 +81,7 @@ function load({ packaged = true, settings, env = {}, state, marker, userData = f
   };
   const read = (name) => { try { return JSON.parse(fs.readFileSync(path.join(userData, name), 'utf8')); } catch { return null; } };
   return {
-    ft, userData, posts, registrations, server,
+    ft, userData, requests, posts, registrations, server,
     queue: () => read('funnel_queue.json')?.events ?? [],
     state: () => read('funnel_state.json'),
     installId: () => { try { return fs.readFileSync(path.join(userData, 'install_id.txt'), 'utf8').trim(); } catch { return null; } },
@@ -103,56 +107,20 @@ describe('app_run_ended (2026-11-14)', { skip: HAVE_BUILD ? false : 'run `npm ru
     for (const k of ENV_KEYS) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
   });
 
-  test('a run that vanished is reported once, with its counts, and not again on the next launch', async () => {
-    const h = load({ state: { firstRunSent: true }, marker: vanished });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    await h.ft.tick();
-    const ev = sent(h, 'app_run_ended');
-    assert.equal(ev.length, 1);
-    const { computer_restarted, ...rest } = ev[0].props;
-    assert.equal(typeof computer_restarted, 'boolean', 'the boot time is read from the OS');
-    assert.deepEqual(rest, {
-      how: 'vanished', minutes: 95, in_meeting: false,
-      renderer_crashes: 1, gpu_crashes: 0, helper_crashes: 2, out_of_memory: true, updated: true,
-      // 2026-11-16: every run also says what it last recorded (runEnd.mjs contextProps).
-      last_event: 'app_start',
-    });
-    assert.equal(h.state().runEndReported, `${vanished.pid}:${vanished.startedAt}`);
-    await h.ft.tick();
-    assert.equal(sent(h, 'app_run_ended').length, 1, 'once per launch');
-    // Another launch over the same files, the marker unchanged (this one never installed the tracker).
-    Module._load = origLoad;
-    const again = load({ userData: h.userData });
-    again.ft.setSnapshotResolver(() => SNAPSHOT);
-    await again.ft.tick();
-    assert.equal(sent(again, 'app_run_ended').length, 0, 'the same run is never reported twice');
-  });
-
-  test('a meeting left running says in_meeting, and is still reported as cut off', async () => {
+  test('a run that vanished in a meeting is not reported, neither as the app starts nor later', async () => {
     const startedAt = T + 10 * MIN;
     const h = load({
       state: { firstRunSent: true, openMeeting: { startedAt, seenAt: startedAt + 20 * MIN, first: false, boot: 'an-earlier-launch' } },
-      marker: { ...vanished, quitReason: 'fatal-main-error', quitMeta: { source: 'uncaughtException' } },
+      marker: vanished,
     });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
+    const before = h.state();
+    h.ft.setSnapshotResolver(() => SNAPSHOT); // the IPC handlers register: the earliest an official build reports it
     await h.ft.tick();
-    assert.equal(sent(h, 'app_run_ended')[0].props.how, 'crash');
-    assert.equal(sent(h, 'app_run_ended')[0].props.in_meeting, true);
-    assert.equal(sent(h, 'meeting_cut_off').length, 1);
-  });
-
-  test('a meeting started before the first tick: the run end is reported first, while the old note can still say a meeting ran', () => {
-    const startedAt = T + 10 * MIN;
-    const h = load({
-      state: { firstRunSent: true, openMeeting: { startedAt, seenAt: startedAt + 4 * MIN, first: true, boot: 'an-earlier-launch' } },
-      marker: { ...vanished, lastEvent: 'clean-exit', quitReason: 'os-shutdown' },
-    });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
     h.ft.meetingStarted(0);
-    assert.deepEqual(h.queue().map((e) => e.event_type), ['app_run_ended', 'meeting_cut_off', 'meeting_started']);
-    assert.deepEqual([of(h, 'app_run_ended')[0].props.how, of(h, 'app_run_ended')[0].props.in_meeting], ['os_shutdown', true]);
-    h.ft.meetingStarted(0);
-    assert.equal(of(h, 'app_run_ended').length, 1);
+    await h.ft.tick();
+    assert.deepEqual(h.requests, [], 'nothing was sent');
+    assert.deepEqual(h.queue(), []);
+    assert.deepEqual(h.state(), before, 'nor is the run marked as reported');
   });
 
   test('no marker, or one this process wrote, reports nothing', async () => {
@@ -166,15 +134,6 @@ describe('app_run_ended (2026-11-14)', { skip: HAVE_BUILD ? false : 'run `npm ru
     assert.equal(sent(mine, 'app_run_ended').length, 0);
   });
 
-  test('a launch that dies within seconds still reports the run before it: queued when the IPC handlers register, before any tick', () => {
-    const h = load({ state: { firstRunSent: true }, marker: vanished });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    // No tick, no meeting: the process could die now.
-    assert.equal(of(h, 'app_run_ended').length, 1);
-    assert.equal(of(h, 'app_run_ended')[0].entitlement ?? 'byok', 'byok');
-    assert.equal(h.state().runEndReported, `${vanished.pid}:${vanished.startedAt}`);
-  });
-
   test('analytics switched off sends nothing and does not mark the run as reported', async () => {
     const h = load({ state: { firstRunSent: true }, marker: vanished, settings: { telemetryEnabled: false } });
     h.ft.setSnapshotResolver(() => SNAPSHOT);
@@ -184,9 +143,9 @@ describe('app_run_ended (2026-11-14)', { skip: HAVE_BUILD ? false : 'run `npm ru
   });
 });
 
-// 2026-12-07: a process that died while the app kept running is reported at
-// once (process_gone), not at the next launch: app_run_ended never reaches us
-// from someone who gave up after a crash.
+// 2026-12-07: an official build reports a process that died while the app kept
+// running at once (process_gone). Here the log on this computer notes it
+// (renderer_gone, child_gone), and nobody is told.
 describe('process_gone (2026-12-07)', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
   afterEach(() => {
     Module._load = origLoad;
@@ -196,60 +155,18 @@ describe('process_gone (2026-12-07)', { skip: HAVE_BUILD ? false : 'run `npm run
   const settle = () => new Promise((r) => setTimeout(r, 50));
   const overlayCrash = { kind: 'renderer', reason: 'crashed', url: 'file:///x/index.html?window=overlay', quitting: false };
 
-  test('sent straight away, with the window named and nothing of the URL', async () => {
-    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    assert.equal(h.ft.processGone(overlayCrash), 'queued');
-    await settle();
-    const ev = sent(h, 'process_gone');
-    assert.equal(ev.length, 1, 'delivered without waiting for the 30-second tick');
-    const { minutes, ...rest } = ev[0].props;
-    assert.ok(Number.isInteger(minutes) && minutes >= 0);
-    assert.deepEqual(rest, { kind: 'renderer', reason: 'crashed', window: 'overlay', in_meeting: false, nth: 1 });
-    assert.doesNotMatch(JSON.stringify(ev[0]), /file:|index\.html/);
-  });
-
-  test('says a meeting was running, counts each one, and stops after five in a run', async () => {
-    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    // Registered already, as any install is after its first launch.
-    await h.ft.tick();
-    assert.ok(h.registrations.length > 0);
-    h.ft.meetingStarted(0, 'overlay');
-    const results = [];
-    for (let i = 0; i < 7; i++) results.push(h.ft.processGone({ kind: 'helper', reason: 'abnormal-exit', quitting: false }));
-    assert.deepEqual(results, ['queued', 'queued', 'queued', 'queued', 'queued', 'invalid', 'invalid']);
-    const all = [...of(h, 'process_gone'), ...sent(h, 'process_gone')];
-    const byNth = new Map(all.map((e) => [e.props.nth, e.props]));
-    assert.deepEqual([...byNth.keys()].sort(), [1, 2, 3, 4, 5]);
-    for (const p of byNth.values()) { assert.equal(p.in_meeting, true); assert.equal(p.window, 'none'); }
-    await settle();
-    assert.ok(sent(h, 'process_gone').some((e) => e.props.in_meeting === true), 'sent during the meeting, not held for later');
-    assert.equal(h.ft.processGone({ kind: 'helper', reason: 'killed', quitting: false }), 'invalid');
-  });
-
-  test('an install that never registered still sends it during a meeting: the puzzle works slowly instead of waiting', async () => {
-    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    h.ft.meetingStarted(0, 'overlay');
-    // Without a crash report waiting, a meeting holds registration back as before.
-    await h.ft.tick();
-    assert.equal(h.registrations.length, 0, 'no puzzle during a meeting for ordinary events');
-    assert.equal(h.ft.processGone(overlayCrash), 'queued');
-    for (let i = 0; i < 40 && sent(h, 'process_gone').length === 0; i++) await settle();
-    assert.ok(h.registrations.length > 0, 'registered during the meeting');
-    const ev = sent(h, 'process_gone');
-    assert.equal(ev.length, 1);
-    assert.equal(ev[0].props.in_meeting, true);
-  });
-
-  test('a clean exit, a quit closing windows, and Usage statistics off report nothing', async () => {
-    const h = load({ state: { firstRunSent: true, runEndReported: 'x' } });
-    assert.equal(h.ft.processGone({ ...overlayCrash, reason: 'clean-exit' }), 'invalid');
-    assert.equal(h.ft.processGone({ ...overlayCrash, quitting: true }), 'invalid');
-    const off = load({ state: { firstRunSent: true, runEndReported: 'x' }, settings: { telemetryEnabled: false } });
-    assert.equal(off.ft.processGone(overlayCrash), 'disabled');
-    await settle();
-    assert.equal(sent(off, 'process_gone').length + of(off, 'process_gone').length, 0);
+  test('a window or a helper that died is not reported, in a meeting or out of it, whatever Usage statistics says', async () => {
+    for (const settings of [undefined, { telemetryEnabled: true }, { telemetryEnabled: false }]) {
+      const h = load({ state: { firstRunSent: true, runEndReported: 'x' }, settings });
+      h.ft.setSnapshotResolver(() => SNAPSHOT);
+      const said = [h.ft.processGone(overlayCrash)];
+      await settle();
+      h.ft.meetingStarted(0, 'overlay');
+      said.push(h.ft.processGone({ kind: 'helper', reason: 'abnormal-exit', quitting: false }));
+      await settle();
+      assert.deepEqual(h.requests, [], 'nothing was sent');
+      assert.deepEqual(h.queue(), []);
+      assert.deepEqual(said, ['disabled', 'disabled']);
+    }
   });
 });

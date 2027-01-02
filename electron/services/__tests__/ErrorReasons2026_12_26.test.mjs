@@ -1,9 +1,10 @@
 // Reports that said something failed and not why (3.3.3, 2026-12-26):
 // ten update errors read only {error_type:'Error'}, on-device speech that could
 // not start on nine PCs gave no reason, and neither did a text race in which
-// every provider failed. The first and the last now carry the scrubbed message,
+// every provider failed. The last now carries the scrubbed message,
 // the one free-text field events may have; on-device speech a fixed word. Groq quotes the account's organization id in
-// its errors; that goes.
+// its errors; that goes. Peepshow does not update itself, and its events stay in
+// a log on this computer: what may not be sent may not be written there either.
 //
 // Pure functions and source reads: the same on macOS and Windows.
 // Run: npm run build:electron, then node --test on this file.
@@ -25,16 +26,13 @@ test('an organization id is not sent; the limit it was quoted with is', () => {
   assert.equal(scrubErrorMessage('an org_chart field is missing'), 'an org_chart field is missing');
 });
 
-test('an update error says what failed, without the user\'s folder', () => {
+test('an error says what failed, without the user\'s folder', () => {
   const win = Object.assign(new Error("ENOENT: no such file or directory, open 'C:\\Users\\Ann Lee\\AppData\\Local\\natively-updater\\pending\\update-info.json'"), { code: 'ENOENT' });
   const f = errorFields(win);
   assert.equal(f.error_code, 'ENOENT');
   assert.match(f.error_message, /no such file or directory/);
   assert.ok(!/Ann|Lee/.test(f.error_message), f.error_message);
   assert.equal(errorFields(Object.assign(new Error('Cannot find latest.yml'), { statusCode: 404 })).http_status, 404);
-  const src = read('electron/main.ts'); const at = src.indexOf("name: 'update_error'");
-  assert.match(src.slice(at, at + 500), /error_message: said\.error_message/);
-  assert.match(src.slice(at, at + 500), /said\.http_status/);
 });
 
 test('on-device speech that cannot start gives a fixed reason; the engine\'s words stay out, as before', () => {

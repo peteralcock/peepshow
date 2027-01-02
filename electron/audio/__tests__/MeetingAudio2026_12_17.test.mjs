@@ -16,6 +16,7 @@ import { EventEmitter } from 'node:events'
 import { build } from 'esbuild'
 import ts from 'typescript'
 import { captureBackend, captureErrorFields, createMeetingAudioMeter, sttReconnectReason } from '../meetingAudioCore.mjs'
+import { recordedBy } from '../../services/__tests__/localLogHarness.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -322,10 +323,8 @@ test('sttReconnectReason: a fixed word, whatever the provider wrote', () => {
 const MEETING = '0f0e8d1c-2b3a-4c5d-8e6f-7a8b9c0d1e2f'
 
 function meeting({ platform = 'darwin', fallback, begin = {}, enabled = true, ...deps } = {}) {
-  const records = []
   const svc = app.telemetryService
-  svc.configure({ enabled, localEnabled: false, sinks: [{ name: 'natively', enabled: true }] })
-  svc.setRelay((r) => records.push(r))
+  const records = recordedBy(svc, { enabled })
   svc.setMeetingId(MEETING)
   const clock = { now: 1000 }
   const timers = []

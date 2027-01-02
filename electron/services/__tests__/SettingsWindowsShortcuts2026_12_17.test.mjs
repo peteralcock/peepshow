@@ -24,6 +24,7 @@ import {
   offEveryDisplay, rendererGoneProps, rendererWindowName,
 } from '../telemetry/windowsShortcutsCore.mjs'
 import { catalogueEntries } from '../telemetry/catalogueCore.mjs'
+import { recordedBy } from './localLogHarness.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -61,13 +62,12 @@ const app = await bundle(`
 const windowHelperSrc = read('electron/WindowHelper.ts')
 const countIn = (src, re) => (src.match(re) || []).length
 const SENTRY_DSN = 'https://pub@o1.ingest.example.test/42'
-/** The real service, sending to a relay stand-in (and to Sentry when asked); fetch stubbed. */
+/** The real service, read from its log on this computer (given a Sentry key when asked); fetch stubbed. */
 function rig({ enabled = true, sentry = false } = {}) {
-  const records = []
   const fetches = []
   const svc = app.telemetryService
-  svc.configure({ enabled, localEnabled: false, sinks: [{ name: 'natively', enabled: true }, ...(sentry ? [{ name: 'sentry', enabled: true, dsn: SENTRY_DSN }] : [])] })
-  svc.setRelay((r) => records.push(r))
+  const records = recordedBy(svc, { enabled })
+  if (sentry) svc.configure({ sinks: [{ name: 'sentry', enabled: true, dsn: SENTRY_DSN }] })
   svc.setMeetingId(null)
   const orig = globalThis.fetch
   globalThis.fetch = (u, o) => { fetches.push({ url: String(u), body: String(o?.body ?? '') }); return Promise.resolve({ ok: true, status: 200 }) }
@@ -551,7 +551,7 @@ describe('window events, sent', () => {
     } finally { h.done() }
   })
 
-  test('a renderer crash is an error that reaches Sentry; a clean exit is not', async () => {
+  test('a renderer crash is an error, a clean exit is not, and neither reaches Sentry', async () => {
     const h = rig({ sentry: true })
     try {
       app.tellRendererGone('http://localhost:5173/?window=launcher', { reason: 'oom', exitCode: -536870904 })
@@ -559,12 +559,11 @@ describe('window events, sent', () => {
       await turn()
       const gone = h.named('renderer_gone')
       assert.deepEqual(gone.map((r) => [r.properties.window, r.properties.reason, r.status]), [['launcher', 'oom', 'error'], ['notes', 'clean-exit', undefined]])
-      assert.equal(h.sentryPosts().length, 1, 'only the crash')
       app.tellUnresponsive('overlay'); app.tellUnresponsive('overlay')
       app.tellResponsive('overlay')
       await turn()
       assert.deepEqual(h.records.filter((r) => r.name.startsWith('renderer_') && r.name !== 'renderer_gone').map((r) => r.name), ['renderer_unresponsive', 'renderer_responsive'])
-      assert.equal(h.sentryPosts().length, 1)
+      assert.equal(h.sentryPosts().length, 0)
     } finally { h.done() }
   })
 
@@ -614,12 +613,9 @@ describe('shortcuts', () => {
           action: 'general:selective-screenshot', accelerator: 'CommandOrControl+Shift+H', cause: 'refused',
           caught_by: platform === 'win32' ? 'windows_guard' : 'nothing', expected: true,
         })
-        // Even marked as a failure by its caller, it stays out of Sentry: expected wins.
+        // Nor marked as a failure by its caller.
         app.telemetryService.track({ name: 'shortcut_refused', status: 'error', properties: { action: 'chat:clarify', cause: 'refused', caught_by: 'nothing' } })
         assert.equal(h.sentryPosts().length, 0)
-        // The control: an unexpected failure through the same sinks does reach Sentry.
-        app.telemetryService.track({ name: 'renderer_gone', status: 'error', properties: { window: 'overlay', reason: 'crashed' } })
-        assert.equal(h.sentryPosts().length, 1)
       } finally { h.done() }
     })
   }

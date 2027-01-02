@@ -1,10 +1,11 @@
-// The app remembers its last checkout (2026-12-04), for the "what stopped you
-// from buying?" survey card: when it was opened, for which product, from which
-// screen, and whether the install already had a paid plan at that moment.
+// The official app remembers its last checkout (2026-12-04), for the "what
+// stopped you from buying?" survey card: when it was opened, for which product,
+// from which screen, and whether the install already had a paid plan at that
+// moment. Peepshow remembers none and reads none back, so the card never asks.
 //
 // EXECUTED out of the compiled bundle. Part one loads a fresh FunnelTelemetry
 // per case (switches, stored state); part two goes through the real IPC
-// handlers (funnel:track for the new survey event, funnel:last-checkout).
+// handlers (funnel:track for the survey event, funnel:last-checkout).
 //
 // No platform branch is under test: nothing here reads process.platform.
 //
@@ -46,11 +47,10 @@ function fakeElectronFor(userData, packaged, extra = {}) {
 }
 
 /** A fresh FunnelTelemetry against a fresh user-data directory. */
-function load({ packaged = true, settings, state, rawState } = {}) {
+function load({ packaged = true, settings, state } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'funnel-lastco-'));
   if (settings) fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify(settings));
   if (state) fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify(state));
-  if (rawState !== undefined) fs.writeFileSync(path.join(userData, 'funnel_state.json'), rawState);
   for (const k of ENV_KEYS) delete process.env[k];
   const electron = fakeElectronFor(userData, packaged);
   Module._load = function patched(request, ...rest) {
@@ -61,13 +61,15 @@ function load({ packaged = true, settings, state, rawState } = {}) {
   delete globalThis.__nativelySettingsManagerV1__;
   const { FunnelTelemetry } = require(FT);
   const ft = FunnelTelemetry.getInstance();
+  const sent = [];
   globalThis.fetch = async (url) => {
+    sent.push(String(url));
     if (String(url).endsWith('/challenge')) return { ok: true, status: 200, json: async () => ({ ok: true, challenge: 'fic1.t.sig', difficulty: 6 }) };
     if (String(url).endsWith('/register')) return { ok: true, status: 200, json: async () => ({ ok: true, install_token: 'fit1.t.sig' }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, rejected_ids: [] }) };
   };
   return {
-    ft, userData,
+    ft, userData, sent,
     state: () => { try { return JSON.parse(fs.readFileSync(path.join(userData, 'funnel_state.json'), 'utf8')); } catch { return null; } },
   };
 }
@@ -82,47 +84,20 @@ describe('the last checkout, in FunnelTelemetry', { skip: HAVE_BUILD ? false : '
     for (const k of ENV_KEYS) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
   });
 
-  test('a queued checkout_opened is remembered, with its product and surface, and survives a restart', () => {
-    const h = load({ packaged: true, state: { firstRunSent: true } });
+  test('a checkout leaves no trace: the link opens as it was written, and nothing is remembered, written or sent', async () => {
+    const h = load({ packaged: true, settings: { telemetryEnabled: true } });
     h.ft.setSnapshotResolver(() => snapshot('trial'));
+    h.ft.start();
+    // How a link leaves a window (main.ts), and what the 'open-external' handler says of one.
+    const opened = [];
+    assert.equal(await h.ft.openOutgoing(PRO_LINK, 'trial_card', async (url) => { opened.push(url); }), true);
+    assert.deepEqual(opened, [PRO_LINK]);
+    assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'disabled');
     assert.equal(h.ft.lastCheckout(), null);
-    const before = Date.now();
-    assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'queued');
-    const last = h.ft.lastCheckout();
-    assert.deepEqual({ ...last, at: typeof last.at }, { at: 'number', product: 'api_pro', surface: 'trial_card', paidAtCheckout: false });
-    assert.ok(last.at >= before && last.at <= Date.now());
-    assert.deepEqual(h.state().lastCheckout, last, 'written to the state file');
-    // A later launch reads it back.
-    const again = load({ packaged: true, state: h.state() });
-    assert.deepEqual(again.ft.lastCheckout(), last);
-  });
-
-  test('a checkout with no product keeps product null', () => {
-    const h = load({ packaged: true, state: { firstRunSent: true } });
-    assert.equal(h.ft.track('checkout_opened', { surface: 'other', opened: true }), 'queued');
-    assert.equal(h.ft.lastCheckout().product, null);
-    assert.equal(h.ft.lastCheckout().surface, 'other');
-  });
-
-  test('paidAtCheckout comes from the entitlement when the checkout was queued: api, pro and api_pro are paid', () => {
-    for (const [entitlement, paid] of [['api', true], ['pro', true], ['api_pro', true], ['trial', false], ['byok', false], ['none', false]]) {
-      const h = load({ packaged: true, state: { firstRunSent: true } });
-      h.ft.setSnapshotResolver(() => snapshot(entitlement));
-      assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'queued', entitlement);
-      assert.equal(h.ft.lastCheckout().paidAtCheckout, paid, entitlement);
-    }
-    // No snapshot resolver yet: nothing is guessed, the install is not called paid.
-    const h = load({ packaged: true, state: { firstRunSent: true } });
-    assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'queued');
-    assert.equal(h.ft.lastCheckout().paidAtCheckout, false);
-  });
-
-  test('the newest checkout replaces the one before it', async () => {
-    const h = load({ packaged: true, state: { firstRunSent: true } });
-    h.ft.setSnapshotResolver(() => snapshot('trial'));
-    h.ft.track('checkout_opened', CHECKOUT);
-    h.ft.track('checkout_opened', { product: 'pack_light', surface: 'api_settings', opened: true });
-    assert.deepEqual([h.ft.lastCheckout().product, h.ft.lastCheckout().surface], ['pack_light', 'api_settings']);
+    await h.ft.tick();
+    h.ft.stop();
+    assert.deepEqual(h.sent, []);
+    assert.deepEqual(fs.readdirSync(h.userData), ['settings.json'], 'no queue, no state, no install id');
   });
 
   test('with Usage statistics off, nothing is remembered', () => {
@@ -132,21 +107,6 @@ describe('the last checkout, in FunnelTelemetry', { skip: HAVE_BUILD ? false : '
     assert.ok(!h.state()?.lastCheckout);
   });
 
-  test('Usage statistics turned off later hides the remembered checkout; turned back on, it is there again', () => {
-    // The survey card reads only this: with statistics off it never asks.
-    const h = load({ packaged: true, state: { firstRunSent: true } });
-    h.ft.setSnapshotResolver(() => snapshot('trial'));
-    assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'queued');
-    const last = h.ft.lastCheckout();
-    assert.equal(last?.product, 'api_pro', 'statistics on: the checkout');
-    const settings = globalThis.__nativelySettingsManagerV1__;
-    assert.equal(settings.set('telemetryEnabled', false), true);
-    assert.equal(h.ft.lastCheckout(), null, 'statistics off: nothing');
-    assert.deepEqual(h.state().lastCheckout, last, 'kept on disk, not deleted');
-    assert.equal(settings.set('telemetryEnabled', true), true);
-    assert.deepEqual(h.ft.lastCheckout(), last, 'statistics back on: the same checkout');
-  });
-
   test('an unpackaged build remembers nothing', () => {
     const h = load({ packaged: false });
     assert.equal(h.ft.track('checkout_opened', CHECKOUT), 'disabled');
@@ -154,37 +114,10 @@ describe('the last checkout, in FunnelTelemetry', { skip: HAVE_BUILD ? false : '
     assert.equal(h.state(), null);
   });
 
-  test('an event the catalogue refuses is not remembered', () => {
-    const h = load({ packaged: true, state: { firstRunSent: true } });
-    assert.equal(h.ft.track('checkout_opened', { product: 'nope' }), 'invalid');
-    assert.equal(h.ft.lastCheckout(), null);
-  });
-
-  test('other events do not touch it', () => {
-    const h = load({ packaged: true, state: { firstRunSent: true } });
-    assert.equal(h.ft.track('trial_expired'), 'queued');
-    assert.equal(h.ft.lastCheckout(), null);
-  });
-
-  test('a malformed stored value loads as null and the rest of the state still loads', () => {
-    for (const bad of [
-      'a string', 42, [], { at: 'yesterday', product: 'api_pro', surface: 'trial_card', paidAtCheckout: false },
-      { at: 1, product: 'api_pro', surface: 'trial_card' }, { at: 1, product: 7, surface: 'trial_card', paidAtCheckout: false },
-      { at: 1, product: 'api_pro', surface: 9, paidAtCheckout: false }, { at: -5, product: null, surface: 'x', paidAtCheckout: true },
-      { at: Number.NaN, product: null, surface: 'x', paidAtCheckout: true },
-    ]) {
-      const h = load({ packaged: true, state: { firstRunSent: true, featuresDay: '2026-12-01', lastCheckout: bad } });
-      assert.equal(h.ft.lastCheckout(), null, JSON.stringify(bad));
-      assert.equal(h.ft.track('trial_expired'), 'queued', 'the rest of the state is intact');
-    }
-    const h = load({ packaged: true, rawState: '{ not json' });
-    assert.equal(h.ft.lastCheckout(), null);
-  });
-
-  test('a well-formed stored value is read back as it was written', () => {
-    const stored = { at: 1764800000000, product: 'api_max', surface: 'plans_page', paidAtCheckout: true };
+  test('a checkout the official app left in the folder is not read back', () => {
+    const stored = { at: 1764800000000, product: 'api_max', surface: 'plans_page', paidAtCheckout: false };
     const h = load({ packaged: true, state: { firstRunSent: true, lastCheckout: stored } });
-    assert.deepEqual(h.ft.lastCheckout(), stored);
+    assert.equal(h.ft.lastCheckout(), null);
   });
 });
 
@@ -247,21 +180,17 @@ describe('the last checkout and the survey event, through the real IPC handlers'
     }
   });
 
-  test('funnel:last-checkout is null before any checkout, then the checkout a link opened', async () => {
+  test('funnel:last-checkout is null before any checkout, and after a link opened one', async () => {
     assert.equal(await call('funnel:last-checkout'), null);
     assert.deepEqual(await call('open-external', PRO_LINK, { surface: 'trial_card' }), { ok: true });
-    const last = await call('funnel:last-checkout');
-    assert.deepEqual({ ...last, at: typeof last.at }, { at: 'number', product: 'api_pro', surface: 'trial_card', paidAtCheckout: false });
+    assert.equal(await call('funnel:last-checkout'), null);
   });
 
-  test('purchase_reason from the renderer is accepted when it is valid, refused when it is not', async () => {
-    const before = queue().length;
+  test('purchase_reason from the renderer becomes no event when it is valid, and is refused when it is not', async () => {
     assert.deepEqual(
       await call('funnel:track', 'purchase_reason', { answer: 'too_expensive', outcome: 'answered' }),
-      { ok: true, result: 'queued' },
+      { ok: true, result: 'disabled' },
     );
-    const e = queue().slice(before);
-    assert.deepEqual(e.map((x) => [x.event_type, x.props]), [['purchase_reason', { answer: 'too_expensive', outcome: 'answered' }]]);
     for (const [props, error] of [
       [{ answer: 'x' }, 'bad_prop:answer'],
       [{ answer: 'too_expensive', outcome: 'maybe' }, 'bad_prop:outcome'],
@@ -270,6 +199,6 @@ describe('the last checkout and the survey event, through the real IPC handlers'
       const r = await call('funnel:track', 'purchase_reason', props);
       assert.deepEqual(r, { ok: false, error }, JSON.stringify(props));
     }
-    assert.equal(queue().length, before + 1, 'refused events are not queued');
+    assert.deepEqual(queue(), [], 'nothing is queued');
   });
 });

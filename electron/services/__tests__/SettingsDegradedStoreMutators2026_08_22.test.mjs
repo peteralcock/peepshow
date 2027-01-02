@@ -126,17 +126,22 @@ describe('a degraded settings store must refuse the TYPED setters too', () => {
   });
 });
 
-test('usage statistics are off while the settings cannot be read, and as chosen after that (2026-12-25)', () => {
-  for (const chosen of [false, true, undefined]) {
-    const stored = { ...ORIGINAL, telemetryEnabled: chosen };
+test('usage statistics and transcript sharing are off whatever the file says, read or not, and cannot be switched on', () => {
+  const consent = { version: 1, grantedAt: '2026-12-25T00:00:00.000Z' };
+  for (const chosen of [{ telemetryEnabled: false, autoAnswerTrainingConsent: null }, { telemetryEnabled: true, autoAnswerTrainingConsent: consent }, {}]) {
+    const stored = { ...ORIGINAL, ...chosen };
     fs.writeFileSync(settingsPath, JSON.stringify(stored, null, 2));
     const unread = managerWithUnreadableStore();
     assert.equal(unread.isDegraded(), true);
-    assert.equal(unread.get('telemetryEnabled'), false, 'the file may say "off"');
-    assert.equal(unread.set('telemetryEnabled', true), false);
-    assert.equal(unread.get('telemetryEnabled'), false);
-    assert.deepEqual(diskNow(), JSON.parse(JSON.stringify(stored)), 'nothing is written over it');
-    assert.equal(freshManager().get('telemetryEnabled'), chosen);
+    for (const sm of [freshManager(), unread]) {
+      assert.equal(sm.get('telemetryEnabled'), false);
+      assert.equal(sm.set('telemetryEnabled', true), false);
+      assert.equal(sm.get('telemetryEnabled'), false);
+      assert.equal(sm.get('autoAnswerTrainingConsent'), null);
+      assert.equal(sm.set('autoAnswerTrainingConsent', consent), false);
+      assert.equal(sm.get('autoAnswerTrainingConsent'), null);
+    }
+    assert.deepEqual(diskNow(), stored, 'nothing is written over it');
   }
 });
 

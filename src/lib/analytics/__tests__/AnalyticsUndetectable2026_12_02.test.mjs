@@ -4,22 +4,25 @@
 // the launcher ever called setUndetectable, after an async IPC call. So the
 // overlay, settings and model-selector windows loaded gtag.js and sent
 // assistant_started / session_duration to Google in undetectable mode.
+// Peepshow has no analytics at all, so a detectable window is as quiet.
 //
 // Behavioural: the service runs against a fake window/document and the test
-// counts the scripts it injects and the events it sends. No platform branch:
-// undetectable mode means the same thing on macOS and Windows.
+// counts the scripts it injects and what it sends or stores. No platform
+// branch: undetectable mode means the same thing on macOS and Windows.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 let injected;
-let events;
+let told;
 function freshDom() {
     injected = [];
-    events = [];
-    const storage = new Map();
+    told = [];
+    const note = (to) => async (...args) => { told.push([to, ...args]); };
     globalThis.window = globalThis;
-    globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) };
+    globalThis.localStorage = { getItem: () => null, setItem: note('localStorage') };
+    globalThis.electronAPI = { funnelTrack: note('the main process') };
+    globalThis.fetch = note('the network');
     globalThis.document = {
         createElement: () => ({}),
         head: { appendChild: (el) => injected.push(el.src) },
@@ -31,17 +34,7 @@ function freshDom() {
 async function freshService() {
     freshDom();
     const mod = await import(`../analytics.service.ts?${Math.random()}`);
-    // The service stores gtag calls in dataLayer; record the 'event' ones.
-    const svc = mod.analytics;
-    const wrap = () => {
-        const real = globalThis.gtag;
-        if (typeof real === 'function' && !real.__wrapped) {
-            const w = (...args) => { if (args[0] === 'event') events.push(args[1]); return real(...args); };
-            w.__wrapped = true;
-            globalThis.gtag = w;
-        }
-    };
-    return { svc, wrap };
+    return { svc: mod.analytics, reportAnswerFailed: mod.reportAnswerFailed };
 }
 
 beforeEach(() => { /* each test builds its own service */ });
@@ -54,7 +47,6 @@ test('an undetectable window never loads gtag.js and sends nothing', async () =>
     svc.trackAppOpen();
     svc.trackAssistantStart();
     assert.equal(typeof globalThis.gtag, 'undefined');
-    assert.equal(globalThis['ga-disable-G-494RMJ2G6E'], true);
 });
 
 test('if the state cannot be read, analytics stays off (fails closed)', async () => {
@@ -64,27 +56,26 @@ test('if the state cannot be read, analytics stays off (fails closed)', async ()
     assert.deepEqual(injected, []);
 });
 
-test('a detectable window starts analytics once', async () => {
-    const { svc, wrap } = await freshService();
-    assert.equal(await svc.startAnalytics(async () => false), true);
-    assert.equal(injected.length, 1);
-    assert.match(injected[0], /^https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=/);
-    assert.equal(globalThis['ga-disable-G-494RMJ2G6E'], false);
-    wrap();
-    svc.trackPdfExported();
-    assert.deepEqual(events, ['pdf_exported']);
-});
-
-test('switching to undetectable after start stops every event and sets GA opt-out', async () => {
-    const { svc, wrap } = await freshService();
-    await svc.startAnalytics(async () => false);
-    wrap();
+test('a detectable window loads nothing and sends nothing either, whatever is used in it', async () => {
+    const { svc, reportAnswerFailed } = await freshService();
+    const running = await svc.startAnalytics(async () => false, async () => true);
+    // Undetectable switched on and off again, the way useAnalyticsSession passes it on.
     svc.setUndetectable(true);
-    svc.trackPdfExported();
-    svc.trackAppClose();
-    svc.trackAssistantStop();
-    assert.deepEqual(events, []);
-    assert.equal(globalThis['ga-disable-G-494RMJ2G6E'], true);
+    svc.setUndetectable(false);
+    svc.initAnalytics();
+    const given = {
+        trackModeSelected: 'overlay',
+        trackCommandExecuted: 'what_to_say',
+        trackModelUsed: { model_name: 'any-model', provider_type: 'cloud', latency_ms: 5 },
+    };
+    const calls = Object.getOwnPropertyNames(Object.getPrototypeOf(svc)).filter((name) => name.startsWith('track'));
+    assert.ok(calls.includes('trackAppOpen') && calls.includes('trackPdfExported'), 'the calls the windows make are found');
+    for (const name of calls) svc[name](given[name]);
+    reportAnswerFailed({ code: 'INTERNAL_ERROR' });
+    assert.deepEqual(
+        { running, injected, told, queued: globalThis.dataLayer },
+        { running: false, injected: [], told: [], queued: undefined },
+    );
 });
 
 test('the launcher and the overlay start analytics through startAnalytics with the undetectable state', () => {

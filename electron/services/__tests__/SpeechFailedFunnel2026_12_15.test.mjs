@@ -77,12 +77,13 @@ function load({ packaged = true, settings, env = {}, state } = {}) {
 }
 
 
-// speech_failed and meeting_ended.transcripts (2026-12-15). A 771-minute
-// meeting with no transcript (auth_required on a stranded trial key) reached
-// nobody: the funnel said a meeting happened and nothing about speech.
+// speech_failed and meeting_ended.transcripts (2026-12-15). The official app
+// tells its maker that speech stopped, and how many lines a meeting had.
+// main.ts makes the same calls here, and they end in this class: nothing is
+// sent, queued or written. What it may hand over (a cause, never the message)
+// is still checked below.
 
 const SNAPSHOT = { entitlement: 'byok', hasOwnAi: true, hasApiKey: false, hasPro: false, meetingAi: 'own' };
-const of = (h, type) => h.queue().filter((e) => e.event_type === type);
 
 describe('speech_failed + meeting_ended.transcripts (2026-12-15)', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
   afterEach(() => {
@@ -91,52 +92,20 @@ describe('speech_failed + meeting_ended.transcripts (2026-12-15)', { skip: HAVE_
     for (const k of ENV_KEYS) { if (savedEnv[k] === undefined) delete process.env[k]; else process.env[k] = savedEnv[k]; }
   });
 
-  test('meeting_ended carries how many transcript lines the meeting produced, counted only inside it', () => {
-    const h = load({ state: { firstRunSent: true } });
+  test('speech that stops in a meeting, and how many lines the meeting had, are sent, queued and written nowhere', async () => {
+    const h = load({ settings: { telemetryEnabled: true } });
     h.ft.setSnapshotResolver(() => SNAPSHOT);
-    h.ft.transcriptFinal(); // before the meeting: not counted
+    h.ft.start();
     h.ft.meetingStarted(0);
-    h.ft.transcriptFinal(); h.ft.transcriptFinal(); h.ft.transcriptFinal();
-    h.ft.meetingEnded(0);
-    h.ft.transcriptFinal(); // after: not counted
-    h.ft.meetingStarted(0);
-    h.ft.meetingEnded(0);
-    const ended = of(h, 'meeting_ended');
-    assert.equal(ended[0].props.transcripts, 3);
-    assert.equal(ended[1].props.transcripts, 0, 'a meeting with no transcript says 0, not nothing');
-  });
-
-  test('speech_failed: cause, route, channel, in_meeting; once per cause per day; never a message', () => {
-    const h = load({ state: { firstRunSent: true } });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    h.ft.meetingStarted(0);
-    assert.equal(h.ft.speechFailed('auth', 'natively', 'system'), 'queued');
-    assert.equal(h.ft.speechFailed('auth', 'natively', 'mic'), 'duplicate');
-    assert.equal(h.ft.speechFailed('quota', 'deepgram', 'mic'), 'queued');
-    assert.equal(h.ft.speechFailed('local_unavailable', 'local-whisper', 'system'), 'queued');
-    assert.equal(h.ft.speechFailed('auth_required', 'natively', 'system'), 'invalid', 'a server code is not a cause');
-    assert.equal(h.ft.speechFailed('Invalid API key', 'natively', 'system'), 'invalid');
-    const failed = of(h, 'speech_failed');
-    assert.deepEqual(failed.map((e) => e.props), [
-      { cause: 'auth', stt: 'natively', channel: 'system', in_meeting: true },
-      { cause: 'quota', stt: 'own', channel: 'mic', in_meeting: true },
-      { cause: 'local_unavailable', stt: 'local', channel: 'system', in_meeting: true },
-    ]);
-  });
-
-  test('speech and answer failures share the once-a-day list without colliding', () => {
-    const h = load({ state: { firstRunSent: true } });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    assert.equal(h.ft.answerFailed('auth'), 'queued');
-    assert.equal(h.ft.speechFailed('auth', 'natively', 'system'), 'queued', 'an answer auth failure does not hide a speech one');
-    assert.equal(h.ft.answerFailed('auth'), 'duplicate');
-    assert.deepEqual(h.state().failuresReported, ['auth', 'stt:auth']);
-  });
-
-  test('a new day reports the same speech cause again', () => {
-    const h = load({ state: { firstRunSent: true, failuresDay: '2020-01-01', failuresReported: ['stt:auth'] } });
-    h.ft.setSnapshotResolver(() => SNAPSHOT);
-    assert.equal(h.ft.speechFailed('auth', 'natively', 'system'), 'queued');
+    h.ft.transcriptFinal();
+    assert.equal(h.ft.speechFailed('auth', 'natively', 'system'), 'disabled');
+    assert.equal(h.ft.speechFailed('Invalid API key', 'deepgram', 'mic'), 'disabled');
+    assert.equal(h.ft.answerFailed('auth'), 'disabled');
+    h.ft.meetingEnded(1);
+    await h.ft.tick();
+    h.ft.stop();
+    assert.deepEqual([h.posts, h.registrations], [[], []]);
+    assert.deepEqual(fs.readdirSync(h.userData), ['settings.json'], 'no queue, no state, no install id');
   });
 
   test('with Usage statistics off a speech failure records nothing', () => {
@@ -156,7 +125,7 @@ describe('speech_failed + meeting_ended.transcripts (2026-12-15)', { skip: HAVE_
 describe('main.ts reports speech stops and counts transcript lines', () => {
   const src = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
   test('every place that tells the overlay "failed" reports speech_failed, with the verdict and never the message', () => {
-    assert.match(src, /if \(isAuthError \|\| isLocalSttUnavailable\) \{[\s\S]{0,200}reportSpeechFailed\(\{ kind: verdict\.kind \}\);/);
+    assert.match(src, /if \(isAuthError \|\| isLocalSttUnavailable \|\| isBlocked\) \{[\s\S]{0,200}reportSpeechFailed\(\{ kind: verdict\.kind \}\);/);
     assert.match(src, /if \(failover\.engage\(isQuotaError \? 'quota' : 'errors'\)\) return;\s+_lastState = 'failed';\s+reportSpeechFailed\(\{ kind: 'gave_up', quota: isQuotaError \}\);/);
     assert.match(src, /st\.reason === 'exhausted'\) \{\s+_lastState = 'failed';\s+reportSpeechFailed\(\{ kind: 'gave_up', quota: failoverCause === 'quota' \}\);/);
     assert.match(src, /speechFailed\(\s*speechFailureCause\(stop\), effectiveSttId, speaker === 'user' \? 'mic' : 'system'\)/);

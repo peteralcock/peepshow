@@ -27,6 +27,7 @@ import {
   quotaResource, usageVerdict, versionValue,
 } from '../telemetry/accountEventsCore.mjs'
 import { catalogueEntries } from '../telemetry/catalogueCore.mjs'
+import { recordedBy } from './localLogHarness.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -305,14 +306,13 @@ const app = await bundle(`
 `, 'permissions-licences')
 
 const SENTRY_DSN = 'https://pub@o1.ingest.example.test/42'
-/** The real service, sending to a relay stand-in (and to Sentry when asked). fetch answers through `answer`. */
+/** The real service, read from its log on this computer (given a Sentry key when asked). fetch answers through `answer`. */
 function rig({ enabled = true, sentry = false, answer } = {}) {
-  const records = []
   const fetches = []
   const funnel = []
   const svc = app.telemetryService
-  svc.configure({ enabled, localEnabled: false, sinks: [{ name: 'natively', enabled: true }, ...(sentry ? [{ name: 'sentry', enabled: true, dsn: SENTRY_DSN }] : [])] })
-  svc.setRelay((r) => records.push(r))
+  const records = recordedBy(svc, { enabled })
+  if (sentry) svc.configure({ sinks: [{ name: 'sentry', enabled: true, dsn: SENTRY_DSN }] })
   svc.setMeetingId(null)
   app.resetAccountEventsForTests()
   app.setKeyEnteredSender((verdict) => funnel.push(verdict))
@@ -1118,16 +1118,8 @@ describe('wiring in main.ts, ipcHandlers.ts and the licence code', () => {
     assert.match(ipc.slice(at, at + 1400), /checkPermissions\('request'\)/)
   })
 
-  test('updates: update_check from the updater events, error only while checking, update_downloaded once, app_updated at launch', () => {
-    assert.match(main, /reportUpdateCheck\('none'\)/)
-    assert.match(main, /reportUpdateCheck\('available'\)/)
-    assert.match(main, /if \(this\.updateChecking\)[^\n]*reportUpdateCheck\('error'\)/)
-    assert.match(main, /reportUpdateDownloaded\(info\?\.version\)/)
-    // 2026-12-28: a copy without app-update.yml is no release; its automatic check could only fail.
-    const auto = main.slice(main.indexOf("Undetectable mode: Skipping auto check"), main.indexOf('[AutoUpdater] Failed to check for updates:'))
-    assert.ok(auto.indexOf("app.isPackaged && !fs.existsSync(path.join(process.resourcesPath, 'app-update.yml'))") > 0)
-    assert.ok(auto.indexOf("reportUpdateCheck('no_update_file')") < auto.indexOf('autoUpdater.checkForUpdatesAndNotify()'))
-    assert.equal((main.match(/reportUpdateDownloaded\(/g) || []).length, 1, 'not from the re-broadcast in downloadUpdate')
+  test('updates: the updater is never asked, so none is reported; app_updated at launch', () => {
+    assert.doesNotMatch(main, /autoUpdater\.(check|download|quit)|reportUpdateDownloaded\(/)
     const appStart = main.indexOf("telemetryService.track({ name: 'app_start'")
     const ver = main.indexOf('reportAppVersion(')
     assert.ok(appStart > 0 && ver > appStart, 'after the service is configured')

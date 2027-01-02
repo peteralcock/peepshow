@@ -5,6 +5,10 @@
 // The queue (desktopRelayCore.mjs) runs here with fakes, then end to end
 // against the real server validator and forwarder (natively-api
 // lib/desktopTelemetry.js) when that checkout is present.
+//
+// Peepshow never starts that queue: desktopRelay.ts sends and keeps nothing, and
+// the recorder writes to the log on this computer only. The cases below about
+// the app itself check that.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -19,6 +23,7 @@ import { minimatch } from 'minimatch';
 import { createDesktopRelay, mainErrorProps, RELAY_DEFAULTS } from '../telemetry/desktopRelayCore.mjs';
 import { createDailyBudget, createJsonFile } from '../telemetry/relayFiles.mjs';
 import { writeBuildInfo } from '../../../scripts/write-build-info.mjs';
+import { recordedBy } from './localLogHarness.mjs';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -77,11 +82,9 @@ const CATALOGUE = [
   { name: 'local_only', tells: 'x', relay: false, fields: {} },
   { name: 'diagnostics_dropped', tells: 'x', fields: { count: { type: 'number', meaning: 'n' }, reason: { type: 'string', meaning: 'r' } } },
 ];
-function service(relay, over = {}) {
-  const logFilePath = path.join(tmp('relay-svc-'), 'telemetry.jsonl');
-  const svc = new svcModule.TelemetryService({ logFilePath, catalogue: CATALOGUE, sinks: [{ name: 'natively', enabled: true }], ...over });
-  svc.setRelay(relay);
-  return { svc, local: () => fs.readFileSync(logFilePath, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) };
+function service() {
+  const svc = new svcModule.TelemetryService({ catalogue: CATALOGUE });
+  return { svc, got: recordedBy(svc) };
 }
 
 describe('desktopRelayCore', () => {
@@ -240,7 +243,7 @@ describe('desktopRelayCore', () => {
       else if (/\.(ts|mjs)$/.test(e.name)) { const src = fs.readFileSync(p, 'utf8'); for (const m of src.matchAll(/telemetryService\.(?:track\(\{\s*name|record\(|startSpan\()\s*:?\s*'([^']+)'/g)) emitted.push(m[1]); }
     } };
     walk(path.join(ROOT, 'electron'));
-    assert.ok(emitted.includes('stt_error') && emitted.includes('main_error') && emitted.includes('update_error'));
+    assert.ok(emitted.includes('stt_error') && emitted.includes('main_error'));
     for (const n of new Set([...declared, ...emitted])) assert.match(n, NAME_RE, n);
   });
 });
@@ -840,24 +843,6 @@ describe('a long offline spell', () => {
     assert.ok(h.posts.length <= 16, `${h.posts.length} tries in an hour`);
   });
 
-  test('a day offline with a full queue: only the bound drops, and every missing number is accounted for', async () => {
-    let svc;
-    const h = rig({ config: { maxQueue: 40 }, reportDropped: (properties) => svc.track({ name: 'diagnostics_dropped', properties }) });
-    ({ svc } = service((r) => h.relay.enqueue(r), { localEnabled: false }));
-    h.state.offline = true;
-    for (let n = 1; n <= 600; n++) { svc.track({ name: 'rag_hit', properties: { n } }); await h.advance(MIN); }
-    assert.equal(h.relay.size(), 40);
-    assert.ok(h.relay.snapshot().filter((e) => e.name === 'diagnostics_dropped').length <= 1, 'a report at every try would fill the queue it reports on');
-    h.state.offline = false;
-    await h.advance(6 * MIN);
-    svc.track({ name: 'rag_hit', properties: { n: 601 } });
-    await h.advance(MIN);
-    const seqs = h.sent().map((e) => e.seq);
-    const said = h.sent().filter((e) => e.name === 'diagnostics_dropped').map((e) => e.properties);
-    assert.deepEqual(new Set(said.map((p) => p.reason)), new Set(['queue_full']));
-    assert.equal(said.reduce((sum, p) => sum + p.count, 0), Math.max(...seqs) - seqs.length);
-  });
-
   test('a queue of 100 or more does not retry on every new event (three quick events used to burn the three tries)', async () => {
     const h = rig({ statuses: [503, 503, 503, 503] });
     for (let n = 1; n <= 100; n++) h.relay.enqueue(ev('rag_hit', n));
@@ -869,36 +854,22 @@ describe('a long offline spell', () => {
   });
 });
 
-describe('every event says its order and its meeting', () => {
-  test('seq starts at 1 and rises by one for each event that goes to the relay, and for no other', () => {
-    const got = [];
-    const { svc, local } = service((r) => got.push(r));
+describe('every event says its meeting', () => {
+  test('every event is in the log, without a number (that was for the server), and its fields cannot forge one or a meeting', () => {
+    const { svc, got } = service();
     svc.track({ name: 'rag_hit', properties: { n: 1, seq: 99, meeting_id: 'forged' } });
     svc.track({ name: 'local_only' });
     svc.configure({ enabled: false });
     svc.track({ name: 'rag_hit' });
     svc.configure({ enabled: true });
     svc.track({ name: 'made_up' });
-    svc.track({ name: 'rag_hit' });
-    assert.deepEqual(got.map((r) => [r.name, r.seq]), [['rag_hit', 1], ['made_up', 2], ['rag_hit', 3]]);
+    assert.deepEqual(got.map((r) => r.name), ['rag_hit', 'local_only', 'made_up'], 'all but the one while recording was off');
     assert.deepEqual(got[0].properties, { n: 1 });
-    assert.deepEqual(local().map((r) => r.seq), [1, undefined, 2, 3], 'the local log shows the same numbers');
-    const none = service(null);
-    none.svc.track({ name: 'rag_hit' });
-    assert.equal('seq' in none.local()[0], false, 'no relay (a dev run): not numbered');
-  });
-
-  test('a routine event dropped by the budget uses its number, so the gap on the server is the loss', async () => {
-    const h = rig();
-    const { svc } = service((r) => h.relay.enqueue(r));
-    for (let i = 0; i < 152; i++) svc.track({ name: 'overlay_visibility', properties: { n: i } });
-    svc.track({ name: 'rag_hit' });
-    assert.deepEqual(h.relay.snapshot().slice(-2).map((r) => r.seq), [150, 153]);
+    assert.ok(got.every((r) => !('seq' in r) && !('meeting_id' in r)));
   });
 
   test('meeting_id is there from the start of a meeting to its end, and only a uuid', () => {
-    const got = [];
-    const { svc } = service((r) => got.push(r));
+    const { svc, got } = service();
     svc.track({ name: 'rag_hit' });
     svc.setMeetingId(MEETING);
     svc.track({ name: 'rag_hit' });
@@ -911,16 +882,14 @@ describe('every event says its order and its meeting', () => {
     assert.deepEqual(got.map((r) => r.meeting_id), [undefined, MEETING, EARLIER_SESSION, undefined, undefined, undefined]);
   });
 
-  test('track stays cheap: the launch, meeting and order add almost nothing', () => {
-    const h = rig();
-    h.state.meeting = true;
-    const { svc } = service((r) => h.relay.enqueue(r), { localEnabled: false });
+  test('track stays cheap, with its line in the log', () => {
+    const { svc } = service();
     svc.setMeetingId(MEETING);
-    for (let i = 0; i < 3000; i++) svc.track({ name: 'rag_hit', properties: { n: i } });
+    svc.track({ name: 'rag_hit', properties: { n: 0 } });
     const t0 = performance.now();
-    for (let i = 0; i < 2000; i++) svc.track({ name: 'rag_hit', properties: { n: i } }); // each one also pushes one out
+    for (let i = 0; i < 2000; i++) svc.track({ name: 'rag_hit', properties: { n: i } });
     const each = (performance.now() - t0) / 2000;
-    console.log(`[track] ${(each * 1000).toFixed(0)} µs per event with a full queue (local log off)`);
+    console.log(`[track] ${(each * 1000).toFixed(0)} µs per event`);
     assert.ok(each < 2, `${each} ms`);
   });
 });
@@ -934,9 +903,7 @@ describe('the meeting id is the one the meeting is saved under', () => {
       [fakeElectron(tmp('relay-meeting-')),
         stub(/\/DatabaseManager$/, 'exports.DatabaseManager = { getInstance: () => globalThis.__relayTestDb };')],
     );
-    const got = [];
-    telemetryService.configure({ logFilePath: path.join(tmp('relay-log-'), 't.jsonl'), sinks: [{ name: 'natively', enabled: true }] });
-    telemetryService.setRelay((r) => got.push(r));
+    const got = recordedBy(telemetryService);
     const im = new IntelligenceManager(new Proxy({}, { get: () => () => undefined })); // an LLMHelper that answers nothing
     const run = async (resume, metadata) => {
       got.length = 0;
@@ -1054,33 +1021,6 @@ describe('relay → server validator → forwarder', { skip: SERVER_LIB ? false 
     assert.deepEqual(calls.sentry.map((s) => s.tags.event), ['stt_error', 'main_error']);
     assert.deepEqual(calls.posthog.map((p) => p.n), ['stt_error', 'main_error']);
   });
-
-  test('the envelope, meeting_id and seq pass the validator unchanged, for this launch and an earlier one', async () => {
-    const server = await import(pathToFileURL(SERVER_LIB).href);
-    const h = rig();
-    h.relay.restore({ v: 2, launches: [{ envelope: { app_session_id: EARLIER_SESSION, app_version: '3.3.2', platform: 'win32', os_version: '10.0.19045', arch: 'x64', build: 'release' }, events: [ev('main_error', 41, { timestamp: new Date().toISOString(), status: 'error', meeting_id: MEETING })] }] });
-    const { svc } = service((r) => h.relay.enqueue(r), { catalogue: undefined });
-    svc.track({ name: 'app_start', properties: { platform: 'win32', release: '3.4.0' } });
-    svc.setMeetingId(MEETING);
-    svc.track({ name: 'stt_error', provider: 'natively', status: 'error', properties: { kind: 'auth', channel: 'system' } });
-    svc.setMeetingId(null);
-    svc.track({ name: 'diagnostics_dropped', properties: { count: 3, reason: 'queue_full' } });
-    await h.advance(60_000);
-    assert.equal(h.posts.length, 2);
-    const props = h.posts.map((p) => { const v = server.validateDesktopBatch(p.body, Date.now()); assert.equal(v.ok, true); assert.equal(v.rejected, 0); return v; });
-    const env = (v) => v.events.map((e) => [e.name, e.properties.app_session_id, e.properties.os_version, e.properties.arch, e.properties.build, e.properties.meeting_id, e.properties.seq]);
-    assert.deepEqual(env(props[0]), [['main_error', EARLIER_SESSION, '10.0.19045', 'x64', 'release', MEETING, 41]]);
-    assert.equal(props[0].appVersion, '3.3.2');
-    assert.deepEqual(env(props[1]), [
-      ['app_start', SESSION, '10.0.22631', 'x64', 'release', undefined, 1],
-      ['stt_error', SESSION, '10.0.22631', 'x64', 'release', MEETING, 2],
-      ['diagnostics_dropped', SESSION, '10.0.22631', 'x64', 'release', undefined, 3],
-    ]);
-    assert.deepEqual([props[1].events[2].properties.count, props[1].events[2].properties.reason], [3, 'queue_full']);
-    // The real values of this machine pass too (Darwin or Windows release strings).
-    const v = server.validateDesktopBatch({ ...h.posts[1].body, os_version: os.release(), arch: process.arch, build: 'dev' }, Date.now());
-    assert.deepEqual([v.events[0].properties.os_version, v.events[0].properties.arch, v.events[0].properties.build], [os.release(), process.arch, 'dev']);
-  });
 });
 
 // ── The sink and the wiring ──────────────────────────────────────────────────
@@ -1088,20 +1028,18 @@ const SINKS = path.join(ROOT, 'dist-electron/electron/services/telemetry/telemet
 const SERVICE = path.join(ROOT, 'dist-electron/electron/services/telemetry/TelemetryService.js');
 const HAVE_BUILD = fs.existsSync(SINKS) && fs.existsSync(SERVICE);
 
-describe('the natively sink', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
-  test('a packaged build with no telemetry env gets local + natively only: no third-party key needed', () => {
+describe('the log on this computer is the only sink', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
+  test('whatever the environment asks for', () => {
     const { buildTelemetrySinks } = require(SINKS);
-    assert.deepEqual(buildTelemetrySinks(false, { env: {}, relay: true }).map((s) => s.name), ['local-jsonl', 'natively']);
-    assert.deepEqual(buildTelemetrySinks(true, { env: { SENTRY_DSN: 'https://k@o1.ingest.sentry.io/1' }, relay: true }).map((s) => s.name), ['local-jsonl', 'natively'], 'undetectable: our own host only');
-    assert.deepEqual(buildTelemetrySinks(false, { env: {} }).map((s) => s.name), ['local-jsonl'], 'no relay flag: as before');
+    assert.deepEqual(buildTelemetrySinks(false, { env: {}, relay: true }).map((s) => s.name), ['local-jsonl']);
+    assert.deepEqual(buildTelemetrySinks(true, { env: { SENTRY_DSN: 'https://k@o1.ingest.sentry.io/1' }, relay: true }).map((s) => s.name), ['local-jsonl']);
+    assert.deepEqual(buildTelemetrySinks(false, { env: {} }).map((s) => s.name), ['local-jsonl']);
   });
 
-  test('TelemetryService hands the relay the sanitized record', async () => {
+  test('a record is sanitized before it is written', async () => {
     const { TelemetryService } = await import(pathToFileURL(SERVICE).href);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'relay-sink-'));
-    const svc = new TelemetryService({ userDataPath: dir, sinks: [{ name: 'natively', enabled: true }] });
-    const got = [];
-    svc.setRelay((r) => got.push(r));
+    const svc = new TelemetryService();
+    const got = recordedBy(svc);
     svc.track({ name: 'provider_error', provider: 'openai', status: 'error', properties: { apiKey: 'sk-abcdefghijklmnopqrstuvwxyz', rawTranscript: 'hello there', stage: 'race_exhausted' } });
     assert.equal(got.length, 1);
     assert.equal(got[0].name, 'provider_error');
@@ -1109,71 +1047,39 @@ describe('the natively sink', { skip: HAVE_BUILD ? false : 'run `npm run build:e
     assert.equal(got[0].properties.stage, 'race_exhausted');
     assert.ok(!JSON.stringify(got[0]).includes('sk-abcdefghij'));
     assert.ok(!JSON.stringify(got[0]).includes('hello there'));
-    svc.setRelay(null);
-    svc.track({ name: 'app_start' });
-    assert.equal(got.length, 1, 'no relay: a no-op');
-  });
-});
-
-describe('desktopRelay.ts, run against a real folder', () => {
-  test('a launch keeps what an earlier one left, saves both at quit, and the switch removes the outbox (the budget stays)', async () => {
-    const userData = tmp('relay user data ü-');
-    const outbox = path.join(userData, 'telemetry_outbox.json');
-    const budget = path.join(userData, 'telemetry_budget.json');
-    const earlier = { envelope: { app_session_id: EARLIER_SESSION, app_version: '3.3.2', platform: 'darwin', os_version: '25.0.0', arch: 'arm64', build: 'release' }, events: [ev('main_error', 7)] };
-    fs.writeFileSync(outbox, JSON.stringify({ v: 2, launches: [earlier] }));
-    const before = process.env.NATIVELY_TELEMETRY_ENDPOINT;
-    process.env.NATIVELY_TELEMETRY_ENDPOINT = 'http://127.0.0.1:9/never-reached';
-    try {
-      const m = await bundle(`export * from './electron/services/telemetry/desktopRelay'; ${SVC_ENTRY}`, [fakeElectron(userData)]);
-      assert.ok(m.startDesktopRelay(), 'started');
-      m.telemetryService.configure({ userDataPath: userData, sinks: [{ name: 'natively', enabled: true }] });
-      m.telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release: '0' } });
-      m.reportMainError('uncaught_exception', new Error('boom'));
-      const saved = JSON.parse(fs.readFileSync(outbox, 'utf8'));
-      assert.deepEqual(saved.launches[0], earlier, 'the earlier launch is untouched');
-      const { app_session_id: launchId, ...env } = saved.launches[1].envelope;
-      assert.match(launchId, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-      assert.deepEqual(env, { app_version: '0', platform: process.platform, os_version: os.release(), arch: process.arch, build: 'dev' });
-      assert.deepEqual(saved.launches[1].events.map((e) => [e.name, e.seq]), [['app_start', 1], ['main_error', 2]]);
-      m.stopAndSaveDesktopRelaySync();
-      assert.equal(JSON.parse(fs.readFileSync(outbox, 'utf8')).launches.length, 2);
-      fs.writeFileSync(budget, '{"v":1,"day":"2026-12-17","count":3}');
-      m.clearDesktopRelay();
-      assert.deepEqual(fs.readdirSync(userData).filter((f) => f.startsWith('telemetry_')), ['telemetry_budget.json']);
-      assert.deepEqual(JSON.parse(fs.readFileSync(budget, 'utf8')), { v: 1, day: '2026-12-17', count: 3 });
-    } finally {
-      if (before === undefined) delete process.env.NATIVELY_TELEMETRY_ENDPOINT; else process.env.NATIVELY_TELEMETRY_ENDPOINT = before;
-    }
   });
 });
 
 describe('desktopRelay.ts beside the funnel, both for real', () => {
   const FUNNEL = 'http://127.0.0.1:9/v1/telemetry/funnel';
   const RELAY = 'http://127.0.0.1:9/v1/telemetry/desktop';
-  /** Both senders from source in one bundle, as in main.js, on a registered install and a fetch that answers 200. */
+  const earlier = { envelope: { app_session_id: EARLIER_SESSION, app_version: '3.3.2', platform: 'darwin', os_version: '25.0.0', arch: 'arm64', build: 'release' }, events: [ev('main_error', 7)] };
+  /**
+   * Both from source in one bundle, as in main.js, where the official app left
+   * a registered install and events it had not sent yet, with addresses of
+   * their own and a fetch that answers 200.
+   */
   async function launch(run) {
     const userData = tmp('relay funnel ü-');
     fs.writeFileSync(path.join(userData, 'install_id.txt'), INSTALL);
     fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify({ tokens: { [INSTALL]: 'fit1.tok.sig' } }));
+    fs.writeFileSync(path.join(userData, 'telemetry_outbox.json'), JSON.stringify({ v: 2, launches: [earlier] }));
+    fs.writeFileSync(path.join(userData, 'funnel_queue.json'), JSON.stringify({ events: [{ event_id: 'e1', event_type: 'trial_expired', install_id: INSTALL, device_id: 'hw' }] }));
     const env = { NATIVELY_TELEMETRY_ENDPOINT: RELAY, NATIVELY_FUNNEL_ENDPOINT: FUNNEL, NATIVELY_FUNNEL_ENABLED: undefined };
     const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
     const setEnv = (vars) => { for (const [k, v] of Object.entries(vars)) if (v === undefined) delete process.env[k]; else process.env[k] = v; };
     const realFetch = globalThis.fetch;
     const posts = [];
     setEnv(env);
-    globalThis.fetch = async (url, init) => {
-      posts.push({ url: String(url), body: JSON.parse(init.body) });
+    globalThis.fetch = async (url) => {
+      posts.push(String(url));
       return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     };
     let relay;
     try {
-      const m = await bundle(`export { startDesktopRelay } from './electron/services/telemetry/desktopRelay'; export { funnelTelemetry } from './electron/services/FunnelTelemetry'; export { SettingsManager } from './electron/services/SettingsManager'; ${SVC_ENTRY}`, [fakeElectron(userData)]);
+      const m = await bundle(`export * from './electron/services/telemetry/desktopRelay'; export { funnelTelemetry } from './electron/services/FunnelTelemetry'; ${SVC_ENTRY}`, [fakeElectron(userData)]);
       relay = m.startDesktopRelay();
-      m.telemetryService.configure({ userDataPath: userData, sinks: [{ name: 'natively', enabled: true }] });
-      // As the set-usage-statistics handler does.
-      const usageStatistics = (on) => { assert.equal(m.SettingsManager.getInstance().set('telemetryEnabled', on), true); m.telemetryService.configure({ enabled: on }); };
-      await run({ ...m, relay, usageStatistics, to: (url) => posts.filter((p) => p.url === url).map((p) => p.body) });
+      await run({ ...m, relay, posts, userData, left: () => fs.readdirSync(userData).filter((f) => f.startsWith('telemetry_') || f === 'funnel_queue.json') });
     } finally {
       relay?.stop();
       globalThis.fetch = realFetch;
@@ -1181,69 +1087,42 @@ describe('desktopRelay.ts beside the funnel, both for real', () => {
     }
   }
 
-  test('a funnel post and a relay post of one launch carry the same app_session_id', () => launch(async ({ relay, telemetryService, funnelTelemetry, to }) => {
+  test('a launch with a meeting and an error posts nothing and keeps nothing to post; both are in the log here', () => launch(async ({ relay, telemetryService, funnelTelemetry, reportMainError, saveDesktopRelaySync, stopAndSaveDesktopRelaySync, posts, left }) => {
+    const got = recordedBy(telemetryService);
+    telemetryService.configure({ sinks: [{ name: 'natively', enabled: true }] });
+    funnelTelemetry.start();
     funnelTelemetry.meetingStarted(0, 'overlay');
+    telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release: '0' } });
     funnelTelemetry.meetingEnded(0);
+    reportMainError('uncaught_exception', new Error('boom'));
+    saveDesktopRelaySync();
     await funnelTelemetry.tick();
-    telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release: '0' } });
-    assert.equal(await relay.flush(), 'sent');
-    const funnelIds = new Set(to(FUNNEL).flatMap((b) => b.events.map((e) => e.app_session_id)));
-    const relayIds = new Set(to(RELAY).map((b) => b.app_session_id));
-    assert.equal(funnelIds.size, 1);
-    assert.deepEqual(relayIds, funnelIds);
-    // The server drops an id that is not a strict uuid.
-    assert.match([...relayIds][0], /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    await relay?.flush();
+    stopAndSaveDesktopRelaySync();
+    assert.deepEqual({ posts, left: left() }, { posts: [], left: [] });
+    assert.deepEqual(got.map((r) => r.name), ['app_start', 'main_error']);
   }));
 
-  test('Usage statistics switched on during a meeting: nothing is sent until the meeting ends', () => launch(async ({ relay, telemetryService, funnelTelemetry, usageStatistics, to }) => {
-    usageStatistics(false);
-    telemetryService.setMeetingId(MEETING); // what IntelligenceManager.beginLiveMeeting does, whatever the switch says
-    funnelTelemetry.meetingStarted(0, 'overlay');
-    assert.equal(funnelTelemetry.meetingRunning(), false, 'the funnel ignored a meeting that began with the switch off');
-    usageStatistics(true);
-    telemetryService.track({ name: 'stt_error', provider: 'natively', status: 'error', properties: { kind: 'auth', channel: 'system' } });
-    assert.equal(await relay.flush(), 'held');
-    assert.equal(to(RELAY).length, 0);
-    telemetryService.setMeetingId(null);
-    assert.equal(await relay.flush(), 'sent');
-    assert.deepEqual(to(RELAY).flatMap((b) => b.events.map((e) => [e.name, e.meeting_id])), [['stt_error', MEETING]]);
+  test('a start removes the events an official version had not sent, unread', () => launch(({ relay, posts, left }) => {
+    assert.equal(relay, null);
+    assert.deepEqual({ posts, left: left() }, { posts: [], left: [] });
   }));
 
-  test('the funnel saying a meeting runs still holds it, with or without an id', () => launch(async ({ relay, telemetryService, funnelTelemetry, to }) => {
-    funnelTelemetry.meetingStarted(0, 'overlay');
-    telemetryService.track({ name: 'app_start', properties: { platform: process.platform, release: '0' } });
-    assert.equal(await relay.flush(), 'held');
-    funnelTelemetry.meetingEnded(0);
-    assert.equal(await relay.flush(), 'sent');
-    assert.equal(to(RELAY).length, 1);
+  test('the relay is off in every build, also with an address of its own', () => launch(({ desktopRelayEnabled }) => {
+    assert.deepEqual([desktopRelayEnabled({}), desktopRelayEnabled({ NATIVELY_TELEMETRY_ENDPOINT: RELAY })], [false, false]);
   }));
 });
 
 describe('main.ts wiring', () => {
   const src = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
-  test('the relay starts with telemetry, both crash handlers report, quit flushes, the sink flag rides on every sink build', () => {
+  test('an earlier outbox is cleared when telemetry starts, both crash handlers report, and each has its place', () => {
     assert.match(src, /buildTelemetrySinks\(isUndetectable, telemetrySinkDeps\(\)\);\s+require\('\.\/services\/telemetry\/desktopRelay'\)\.startDesktopRelay\(\);\s+mainTelemetryConfigured = true;/);
     assert.match(src, /process\.on\('uncaughtException', \(err\) => \{[\s\S]{0,600}emergencyCloseDatabase\('uncaughtException'\);[\s\S]{0,300}reportMainError\('uncaught_exception', err\)/, 'after the database is closed');
     assert.match(src, /saveDesktopRelaySync\(\); \} catch \{[^}]*\} \}\n\s+terminateAfterFatalError\('unhandledRejection-loop-giveup'/);
     assert.match(src, /process\.on\('unhandledRejection', \(reason, promise\) => \{\s+if \(mainTelemetryConfigured\) \{ try \{ require\('\.\/services\/telemetry\/desktopRelay'\)\.reportMainError\('unhandled_rejection', reason\)/);
     assert.match(src, /checkpointDatabase\('before-quit'\);\s+\/\/ Diagnostics still queued[^\n]*\n(?:\s+\/\/[^\n]*\n)+\s+try \{ require\('\.\/services\/telemetry\/desktopRelay'\)\.stopAndSaveDesktopRelaySync\(\); \}/);
-    // No send at quit: one that got out after the save would go again from
-    // the saved copy at the next launch (review 2026-12-15).
-    assert.doesNotMatch(src, /flushDesktopRelay/);
-    const relaySrcT = fs.readFileSync(path.join(ROOT, 'electron/services/telemetry/desktopRelay.ts'), 'utf8');
-    assert.match(relaySrcT, /invalidateToken: \(installId: string\) => require\('\.\.\/FunnelTelemetry'\)\.funnelTelemetry\.invalidateInstallToken\(installId\)/);
     assert.match(src, /name: 'stt_error', provider, status: 'error',\s+properties: \{ kind: verdict\.kind,/);
     const sttErrorAt = src.indexOf("name: 'stt_error'");
     assert.doesNotMatch(src.slice(sttErrorAt, src.indexOf('});', sttErrorAt)), /message/i, 'never the message');
-    assert.match(src, /relay: require\('\.\/services\/telemetry\/desktopRelay'\)\.desktopRelayEnabled\(\),/);
-  });
-  test('the relay is on only in packaged builds (or a dev build pointed at its own server)', () => {
-    const relaySrc = fs.readFileSync(path.join(ROOT, 'electron/services/telemetry/desktopRelay.ts'), 'utf8');
-    assert.match(relaySrc, /return !!env\.NATIVELY_TELEMETRY_ENDPOINT \|\| \(app\?\.isPackaged === true\);/);
-    assert.match(relaySrc, /isEnabled: usageStatisticsOn/);
-    assert.match(relaySrc, /path\.join\(app\.getPath\('userData'\), 'telemetry_outbox\.json'\)/);
-    assert.match(relaySrc, /path\.join\(app\.getPath\('userData'\), 'telemetry_budget\.json'\)/);
-    assert.match(relaySrc, /app_session_id: getAppSessionId\(\), os_version: os\.release\(\), arch: process\.arch, build: buildKind\(\)/);
-    assert.ok(!/AXIOM|SENTRY_DSN|POSTHOG/.test(relaySrc), 'no telemetry key in the app');
   });
 });

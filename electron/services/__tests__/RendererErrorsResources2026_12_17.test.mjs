@@ -28,6 +28,7 @@ import {
 import { MEMORY_HIGH_MB, createResourceSummary, totalsFromMetrics, createResourceMonitor } from '../telemetry/resourceCore.mjs'
 import { RENDERER_SEND_MAX, createRendererErrorReport } from '../../../src/lib/rendererErrorReport.mjs'
 import { catalogueEntries } from '../telemetry/catalogueCore.mjs'
+import { recordedBy } from './localLogHarness.mjs'
 
 const require = createRequire(import.meta.url)
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
@@ -562,9 +563,7 @@ async function launch({ platform = 'darwin', enabled = true, meeting = true } = 
   let m
   try { m = require(file) } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }) }
 
-  const relay = m.startDesktopRelay()
-  assert.ok(relay, 'the relay runs')
-  m.telemetryService.configure({ enabled, localEnabled: false, userDataPath: userData, sinks: [{ name: 'natively', enabled: true }] })
+  const records = recordedBy(m.telemetryService, { enabled })
   const resourceUsage = m.createResourceUsage()
   resourceUsage.sample([metric('Browser', 300 * 1024, 0, 1)]) // the heartbeat's first reading: the CPU baseline
   if (meeting) { m.telemetryService.setMeetingId(MEETING); resourceUsage.meetingStarted() }
@@ -579,8 +578,7 @@ async function launch({ platform = 'darwin', enabled = true, meeting = true } = 
     getLiveNotes: () => ({ flushEndedSave() {} }),
     getIntelligenceManager: () => ({ flushLiveMeeting: () => true }),
   })
-  const outbox = path.join(userData, 'telemetry_outbox.json')
-  const saved = () => (fs.existsSync(outbox) ? JSON.parse(fs.readFileSync(outbox, 'utf8')).launches.flatMap((l) => l.events) : [])
+  const saved = () => [...records]
   const named = (name) => saved().filter((e) => e.name === name)
   const order = []
   const app = Object.assign(new EventEmitter(), { relaunch: () => order.push('relaunch'), exit: (code) => order.push(`exit ${code} with ${named('resource_summary').length} saved`) })
@@ -601,7 +599,6 @@ async function launch({ platform = 'darwin', enabled = true, meeting = true } = 
       return open
     },
     beforeQuit() { appState.endMeetingAudioForQuit(); m.stopAndSaveDesktopRelaySync() },
-    close() { relay.stop() },
   }
 }
 const summaries = (h) => h.named('resource_summary').map((e) => [e.properties.scope, e.meeting_id ?? null, e.properties.samples])
@@ -616,7 +613,6 @@ describe('through TelemetryService and the relay', () => {
     assert.equal(ram_share_pct, Math.round((1600 * 1048576 * 1000) / os.totalmem()) / 10, 'next to what the computer has')
     assert.deepEqual(own, { scope: 'meeting', mem_peak_mb: 1600, mem_mean_mb: 1600, cpu_peak_pct: 70, cpu_mean_pct: 70, samples: 1, main_mb: 900, gpu_mb: 700, models: '', model_ids: '' })
     assert.deepEqual(h.named('memory_high').map((e) => [e.properties.mem_mb, e.meeting_id]), [[1600, MEETING]])
-    h.close()
   })
 
   for (const platform of ['darwin', 'win32']) {
@@ -627,7 +623,6 @@ describe('through TelemetryService and the relay', () => {
       assert.deepEqual(summaries(h), [['meeting', MEETING, 1], ['run', MEETING, 1]])
       h.beforeQuit()
       assert.equal(h.named('resource_summary').length, 2, 'a quit that follows adds nothing')
-      h.close()
     })
   }
 
@@ -636,7 +631,6 @@ describe('through TelemetryService and the relay', () => {
     const [win] = h.windows()
     win.emit('session-end')
     assert.deepEqual(summaries(h), [['meeting', MEETING, 1], ['run', MEETING, 1]])
-    h.close()
   })
 
   test('darwin and linux: no session-end listener, so the quit sends them', async () => {
@@ -647,7 +641,6 @@ describe('through TelemetryService and the relay', () => {
       assert.deepEqual(h.named('resource_summary'), [], platform)
       h.beforeQuit()
       assert.deepEqual(summaries(h), [['meeting', MEETING, 1], ['run', MEETING, 1]], platform)
-      h.close()
     }
   })
 
@@ -666,7 +659,6 @@ describe('through TelemetryService and the relay', () => {
     assert.equal(errors[0].properties.window, 'overlay')
     assert.equal(errors[0].status, 'error')
     noWords(JSON.stringify(errors[0]))
-    h.close()
   })
 
   test('nothing is sent with the Usage statistics switch off', async () => {
@@ -677,6 +669,5 @@ describe('through TelemetryService and the relay', () => {
     h.restart()
     h.beforeQuit()
     assert.deepEqual(h.saved().filter((e) => ['renderer_error', 'resource_summary', 'memory_high'].includes(e.name)), [])
-    h.close()
   })
 })

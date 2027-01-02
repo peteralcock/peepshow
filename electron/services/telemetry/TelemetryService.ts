@@ -495,12 +495,7 @@ export class TelemetryService {
     } catch { /* never throw */ }
   }
 
-  /**
-   * Send one record to a remote sink. Dependency-free (raw fetch), non-blocking
-   * (3s timeout, swallowed rejections), no-op when the sink lacks a credential.
-   * NEVER ships a raw key/token — the record's properties are already sanitized;
-   * the sink credential authenticates the transport only.
-   */
+  /** Peepshow sends nothing: an event is written to the log on this computer and goes nowhere else. */
   private dispatchToSink(_sink: TelemetrySinkConfig, _record: TelemetryRecord): void { /* remote dispatch removed */ }
 
   private appendLocal(record: TelemetryRecord): void {
@@ -597,4 +592,4 @@ function randomClientHex32(): string {
   return s;
 }
 
-export const telemetryService = new TelemetryService({ enabled: false });
+export const telemetryService = new TelemetryService();

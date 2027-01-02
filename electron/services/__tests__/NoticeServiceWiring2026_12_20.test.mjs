@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { transformSync } from 'esbuild';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
@@ -202,14 +203,14 @@ test('item 4: notices:record passes the drawn version on to the service (bounded
   assert.match(SERVICE, /isTestShowing\(campaignId: string, meta\?: \{ version\?: string \}\): boolean/);
 });
 
-test('item 9: the remaining keyed calls pass x-natively-notices on too (reviews, share link, repo briefs, training upload)', () => {
+test('item 9: the remaining keyed calls pass x-natively-notices on too (reviews, share link, repo briefs)', () => {
   const review = read('electron/services/ReviewService.ts');
   assert.match(review, /import \{ noteNoticesVersion \} from "\.\/notices\/noticeHooks"/);
-  // every call (prompt state, usage, events, submit, testimonial) passes its answer on;
+  // every call (prompt state, submit, testimonial) passes its answer on;
   // each stays a plain fetch(url, ...) so the identity-header contract scan
   // (NativelyIdentity2026_12_17) still sees where the headers go
   const awaits = review.match(/\bawait fetch\(/g) || []
-  assert.ok(awaits.length >= 6, `found ${awaits.length}`)
+  assert.ok(awaits.length >= 3, `found ${awaits.length}`)
   assert.equal((review.match(/noteNoticesVersion\(await fetch\(/g) || []).length, awaits.length, 'no bare fetch left')
   assert.doesNotMatch(review, /return fetch\(/);
   assert.doesNotMatch(review, /keyedFetch/);
@@ -221,12 +222,26 @@ test('item 9: the remaining keyed calls pass x-natively-notices on too (reviews,
   const repo = read('electron/services/repoBrief/repoBriefClient.ts');
   assert.match(repo, /const fetchImpl = withNoticesVersion\(rawFetch\);/);
 
-  const up = section(MAIN, 'public trainingUploader(): TrainingUploader {', 'T.setTrainingMeetingSink');
-  assert.match(up, /fetchImpl: withNoticesVersion\(/);
-
   // the wrapper returns the answer untouched and reads only the header
   const hooks = read('electron/services/notices/noticeHooks.ts');
   const w = section(hooks, 'export function withNoticesVersion', '\n}\n');
   assert.match(w, /const res = await fetchImpl\(\.\.\.args\);\s*noteNoticesVersion\(/);
   assert.match(w, /return res;/);
+});
+
+test('the training upload (premium) is given no way out, and no consent even when the settings hold one', async () => {
+  let deps;
+  const calls = [];
+  const premium = { createTrainingUploader: (d) => { deps = d; }, setTrainingMeetingSink() {} };
+  const services = { nativelyApiBase: () => 'https://natively.example.test', nativelyIdentityHeaders: () => ({}), withNoticesVersion: (f) => f };
+  const settings = { get: () => ({ version: 1, grantedAt: '2026-12-25T00:00:00.000Z' }) };
+  const method = section(MAIN, 'public trainingUploader(): TrainingUploader {', '\n  }\n');
+  const { code } = transformSync(`class App { ${method}\n  } }`, { loader: 'ts' });
+  new Function('loadAutoAnswerPremium', 'require', 'path', 'app', 'SettingsManager', 'fetch', `${code}; new App().trainingUploader();`)(
+    () => premium, () => services, { join }, { getPath: () => '', getVersion: () => '0' }, { getInstance: () => settings },
+    async (url) => { calls.push(url); return new Response('{}'); });
+  const answer = await deps.fetchImpl(deps.apiBase(), { method: 'POST', body: '{}' }).catch((e) => e);
+  assert.deepEqual(calls, []);
+  assert.ok(answer instanceof Error, 'a refusal, not an answer that reads as sent');
+  assert.equal(deps.consent(), null);
 });

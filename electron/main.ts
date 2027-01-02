@@ -12749,20 +12749,16 @@ async function initializeApp() {
   // 3. Initialize Managers
   // Phase 6 — bind TelemetryService to the Electron userData path. The
   // singleton was constructed with cwd-relative paths at module-load time
-  // (before app.whenReady), so we reconfigure here. Honors the user's
-  // telemetry-enabled setting (default: on, local-only JSONL).
+  // (before app.whenReady), so we reconfigure here. Always on: it writes a log
+  // on this computer and sends nothing. The telemetryEnabled setting, always
+  // off in Peepshow, is about sending.
   logStartupPhase('telemetry-configure:start');
   try {
     const { telemetryService } = require('./services/telemetry/TelemetryService');
     const userDataPath = app.getPath('userData');
-    const telemetryEnabledSetting = SettingsManager.getInstance().get('telemetryEnabled');
 
-    // Remote sinks are built from env (set at app launch / packaged build). Each
-    // is added ONLY when its credential is present, so unset = silently local-only.
-    // In undetectable mode the remote sinks are suppressed entirely (see
-    // buildTelemetrySinks): the user is hiding from an OS-level proctor, and an
-    // outbound connection to an analytics host would give the app away over the
-    // network. Local JSONL always remains.
+    // buildTelemetrySinks names the log on this computer and nothing else,
+    // whatever keys the environment holds.
     const release = (typeof app.getVersion === 'function' ? app.getVersion() : undefined) || process.env.APP_VERSION || 'unknown';
     const isUndetectable = SettingsManager.getInstance().get('isUndetectable') ?? false;
     const sinks = buildTelemetrySinks(isUndetectable, telemetrySinkDeps());
@@ -12771,7 +12767,7 @@ async function initializeApp() {
 
     telemetryService.configure({
       userDataPath,
-      enabled: telemetryEnabledSetting !== false, // default true
+      enabled: true,
       localEnabled: true,
       sinks,
     });
@@ -12786,7 +12782,7 @@ async function initializeApp() {
   // 2026-12-17 (plan C3): what the system allows the app (permission_state, read
   // without a prompt; macOS mic, screen, accessibility, Windows mic), and
   // app_updated at the first launch on a new version. After configure, so both
-  // follow the Usage statistics switch.
+  // go to the log in the user's own folder.
   try {
     const accountEvents = require('./services/telemetry/accountEvents');
     accountEvents.startPermissionWatch(process.platform, systemPreferences);

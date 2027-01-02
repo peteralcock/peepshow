@@ -1,10 +1,11 @@
-// Why an answer failed, as the one word the funnel records, and the note a
-// running meeting leaves on disk.
+// Why an answer failed, as the one word the official app's funnel records, and
+// the note a running meeting leaves on disk there. Peepshow records neither:
+// the overlay still hands every failure to the analytics helper, with the raw
+// error (which can hold a key), and it goes no further.
 //
-// The control that matters: the overlay can learn a new failure cause, or main
-// a new reason code, without anyone touching the funnel. The server refuses an
-// event whose cause it does not know and the app then drops it, so the new
-// cause would be the one failure nobody can count. These tests fail first.
+// The words are kept in step all the same, for upstream's next merge: the
+// overlay can learn a new failure cause, or main a new reason code, without
+// anyone touching the funnel. These tests fail first.
 //
 // Run: node --experimental-strip-types --test src/lib/funnel/__tests__/answerFailure.test.mjs
 import { test } from 'node:test';
@@ -92,7 +93,7 @@ test('a stopped or cut-short answer is not a failed one', () => {
   for (const nothing of [null, undefined, {}, { code: '' }, { code: 42 }]) assert.equal(answerFailureCause(nothing), null);
 });
 
-test('a raw error that is the user stopping the request is not reported', () => {
+test('a raw error that is the user stopping the request is told apart from a real failure', () => {
   const abort = Object.assign(new Error('The operation was aborted'), { name: 'AbortError' });
   for (const raw of [abort, 'AbortError: The operation was aborted', 'Request cancelled', 'Error: aborted', 'The user aborted a request.',
     'canceled', 'Request was cancelled by a newer request', 'superseded']) {
@@ -103,25 +104,27 @@ test('a raw error that is the user stopping the request is not reported', () => 
     'Your subscription was not found', 'The model produced no answer in time', new Error('socket hang up'), null, undefined, {}, 42]) {
     assert.equal(looksLikeUserStop(raw), false, String(raw?.message ?? raw));
   }
-  const src = read('../../analytics/analytics.service.ts');
-  const fn = src.slice(src.indexOf('export function reportAnswerFailed'), src.indexOf('function reportFeatureUsed'));
-  assert.ok(fn.indexOf('looksLikeUserStop(raw)) return;') !== -1 && fn.indexOf('looksLikeUserStop(raw)) return;') < fn.indexOf('funnelTrack'), 'checked before anything is sent');
 });
 
-test('the analytics helper reports the cause and nothing else', () => {
-  const src = read('../../analytics/analytics.service.ts');
-  const fn = src.slice(src.indexOf('export function reportAnswerFailed'), src.indexOf('function reportFeatureUsed'));
-  assert.match(fn, /funnelTrack\?\.\('answer_failed', \{ cause \}\)/);
-  // "chat was used" is a typed question, not a session starting.
-  const at = src.indexOf('public trackConversationStarted');
-  const started = src.slice(at, src.indexOf('\n    public ', at + 10));
-  assert.ok(started.length > 60 && started.length < 600, 'the method body was found');
-  assert.doesNotMatch(started, /reportFeatureUsed/);
-  assert.match(src, /public trackChatQuestionSent\(\): void \{\s*reportFeatureUsed\('chat'\);/);
-  const ui = read('../../../components/NativelyInterface.tsx');
-  assert.match(ui, /lastManualSubmitRef\.current = \{ text: userText, atMs: nowMs \};\s*analytics\.trackChatQuestionSent\(\);/);
-  assert.match(ui, /const failure = chatFailureFromError\(raw, \{ provider: chatProviderLabelRef\.current \}\);\s*reportAnswerFailed\(failure, raw\);/);
-  assert.match(ui, /failure: DirectAssistAnswerFailure,\s*\) => \{\s*reportAnswerFailed\(failure\);/);
+test('the analytics helper reports nothing: not the cause, not the raw error, not that chat was used', async () => {
+  const told = [];
+  const tell = async (...what) => { told.push(what); };
+  const before = { window: globalThis.window, document: globalThis.document, fetch: globalThis.fetch };
+  // A window that writes down whatever leaves it: to the main process, as a script to load, or as a request.
+  globalThis.window = { electronAPI: new Proxy({}, { get: (_, name) => (...args) => tell(name, ...args) }) };
+  globalThis.document = { createElement: () => ({}), head: { appendChild: (el) => tell('script', el.src) } };
+  globalThis.fetch = tell;
+  try {
+    const { analytics, reportAnswerFailed } = await import('../../analytics/analytics.service.ts');
+    await analytics.startAnalytics(async () => false, async () => true); // not undetectable, and Usage statistics on
+    reportAnswerFailed({ code: 'AUTH_FAILED' }, '401 Incorrect API key provided: sk-abc123');
+    analytics.trackChatQuestionSent();
+    analytics.trackConversationStarted();
+    assert.deepEqual(told, []);
+    assert.deepEqual(Object.keys(globalThis.window), ['electronAPI'], 'nothing was left for a page script to send');
+  } finally {
+    Object.assign(globalThis, before);
+  }
 });
 
 // ── The note a running meeting leaves on disk ────────────────────────────────

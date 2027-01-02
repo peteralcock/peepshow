@@ -260,8 +260,8 @@ const meetingEvents = (m) => [
   { name: 'resource_summary', properties: { scope: 'meeting' } },
 ]
 
-describe('F1: a heavy day stays far under the server\'s limit, and keeps every answer_finished and meeting_audio', () => {
-  test('8 meetings, 200 answers, Auto Answer on in all 8: under 1,500 relayed, nothing dropped', async () => {
+describe('F1: a heavy day sends nothing: the recorder takes no relay in Peepshow', () => {
+  test('8 meetings, 200 answers, Auto Answer on in all 8: nothing relayed, nothing queued', async () => {
     const svcMod = await loadTelemetryService()
     const SERVER = findServerLib()
     const server = SERVER ? await import(pathToFileURL(SERVER).href) : null
@@ -339,28 +339,10 @@ describe('F1: a heavy day stays far under the server\'s limit, and keeps every a
     send(count([{ name: 'resource_summary', properties: { scope: 'run' } }]))
     await advance(60 * 60_000)
 
-    const by = (name) => received.filter((e) => e.name === name).length
-    const dropped = received.filter((e) => e.name === 'diagnostics_dropped').map((e) => e.properties)
-    const summary = {
-      tracked, relayed: received.length, answer_finished: by('answer_finished'), meeting_audio: by('meeting_audio'),
-      auto_answer_decided: by('auto_answer_decided'), resource_summary: by('resource_summary'),
-      routine: received.filter((e) => entry(e.name)?.routine).length, dropped, left_in_queue: relay.size(),
-      server_rejected: server ? rejected : 'server lib not found', sentry: server ? sentry : 'server lib not found',
-    }
-    console.log(`[heavy day] ${JSON.stringify(summary)}`)
-
     assert.equal(answer, 200)
-    assert.ok(received.length < 1500, `relayed ${received.length}, want under 1,500`)
-    assert.equal(summary.answer_finished, 200, 'every answer_finished arrived')
-    assert.equal(summary.meeting_audio, 16, 'every meeting_audio arrived')
-    assert.equal(summary.resource_summary, 10)
-    assert.equal(relay.size(), 0)
-    assert.ok(!dropped.some((d) => d.reason === 'queue_full'), 'the queue never filled')
-    for (const name of [...LOCAL_ONLY_OTHERS, 'what_to_answer_clicked', 'first_useful_token', 'validation_completed', 'profile_evidence_diagnostics']) assert.equal(by(name), 0, `${name} stays local`)
-    if (server) {
-      assert.equal(rejected, 0, 'the server accepts every event')
-      for (const name of EXPECTED_FAILURE_NAMES) assert.ok(!sentry.includes(name), `${name} never reaches Sentry`)
-    }
+    assert.ok(tracked > 1500, `a day with a lot to say: ${tracked} events`)
+    assert.deepEqual(received, [], 'nothing was sent')
+    assert.equal(relay.size(), 0, 'and nothing waits to be')
   })
 })
 

@@ -6,6 +6,11 @@
 // What must never happen: a raw key, or either header, at a host that is not
 // ours; a placeholder id; a request or the app start waiting for the reads.
 //
+// Peepshow sends neither: nativelyIdentityWiring.ts reads nothing at launch, so
+// the headers have no source. The code that adds them is still in the requests,
+// and "ours" is now only the server that NATIVELY_API_URL names. The cases that
+// need the private premium folder describe upstream and skip: there is none here.
+//
 // No platform branches: one shared implementation, run here with fakes for
 // Electron and the native module.
 import { test, describe, before, beforeEach, after } from 'node:test';
@@ -23,6 +28,8 @@ import { createGumroadIdentifier, createNativelyIdentity, identityHeaders, isSam
 const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const API = 'https://api.natively.software';
+/** A server the person runs, as NATIVELY_API_URL names it. */
+const OWN = 'https://own-server.example.test';
 const HWID = 'a'.repeat(64);
 const INSTALL = '3f1c2a9e-1111-4222-8333-444455556666';
 const GUMROAD = 'A1B2C3D4-E5F6A7B8-C9D0E1F2-A3B4C5D6';
@@ -562,16 +569,27 @@ describe('the app: LicenseManager, the wiring, the relay and the funnel', { skip
   });
 });
 
-test('a build without the premium folder: the device id from the native module, and no licence', async () => {
+test('the launch wiring reads no device id and keeps no licence, stored or confirmed: no header, nothing sent or written', async () => {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-identity-oss-'));
   try {
-    globalThis.__identityTest = { userData, isPackaged: true, native: { getHardwareId: () => HWID } };
+    // What the official app leaves in this folder: enough to send a Gumroad key at once.
+    fs.writeFileSync(path.join(userData, 'install_id.txt'), INSTALL);
+    fs.writeFileSync(path.join(userData, 'funnel_state.json'), JSON.stringify({ tokens: { [INSTALL]: 'fit1.tok.sig' } }));
+    const before = fs.readdirSync(userData);
+    let reads = 0;
+    globalThis.__identityTest = { userData, isPackaged: true, native: { getHardwareId: () => { reads++; return HWID; } } };
+    const sent = [];
+    globalThis.fetch = async (url) => { sent.push(String(url)); return new Response('{"ok":true}', { status: 200 }); };
     const m = (await bundle(`
       export { startNativelyIdentity } from './electron/services/nativelyIdentityWiring';
-      export { nativelyIdentityHeaders } from './electron/services/nativelyIdentity';`, [electronStub, nativeStub], false)).load();
+      export { nativelyIdentityHeaders, storedLicenceChanged, gumroadLicenceConfirmed } from './electron/services/nativelyIdentity';`, [electronStub, nativeStub], false)).load();
     m.startNativelyIdentity(0);
     await new Promise((r) => setTimeout(r, 5));
-    assert.deepEqual(m.nativelyIdentityHeaders(), { 'x-natively-device': HWID });
+    // LicenseManager (premium) calls both.
+    m.storedLicenceChanged({ key: GUMROAD, provider: 'gumroad' });
+    m.gumroadLicenceConfirmed(GUMROAD);
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual({ reads, headers: m.nativelyIdentityHeaders(), sent, files: fs.readdirSync(userData) }, { reads: 0, headers: {}, sent: [], files: before });
   } finally { fs.rmSync(userData, { recursive: true, force: true }); }
 });
 
@@ -585,6 +603,8 @@ describe('call sites', () => {
     WS.CONNECTING = 0; WS.OPEN = 1; WS.CLOSING = 2; WS.CLOSED = 3;
     module.exports = WS; module.exports.default = WS; module.exports.WebSocket = WS;`);
   before(async () => {
+    // Chat and reviews read it as they load.
+    process.env.NATIVELY_API_URL = OWN;
     globalThis.__identityTest = { userData: fs.mkdtempSync(path.join(os.tmpdir(), 'natively-identity-sites-')), isPackaged: true, native: null, ws: [] };
     m = (await bundle(`
       export { setNativelyIdentitySource, nativelyIdentityHeaders } from './electron/services/nativelyIdentity';
@@ -608,6 +628,7 @@ describe('call sites', () => {
     m.setNativelyIdentitySource({ headers: identity.headers, setLicence: identity.setLicence, gumroadConfirmed() {} });
   };
   beforeEach(() => {
+    process.env.NATIVELY_API_URL = OWN;
     calls = [];
     globalThis.__identityTest.ws = [];
     globalThis.fetch = async (url, init = {}) => { calls.push({ url: String(url), headers: init.headers ?? {} }); return new Response('{"ok":true}', { status: 200 }); };
@@ -617,16 +638,14 @@ describe('call sites', () => {
   const nativeHelper = () => Object.assign(Object.create(m.LLMHelper.prototype), { nativelyKey: API_KEY, isLocalOnlyMode: false, groqFastTextMode: false, aiResponseLanguage: null, currentModelId: 'natively', getDisabledProviderFamilies: () => [], assertOutboundScopes() {}, rateLimiters: {} });
   const review = () => m.ReviewService.getInstance();
   const REVIEW = { rating: 5, review_text: null, app_version: '3.4.0', platform: 'windows', build_channel: 'stable', email: null };
-  const SITES = {
+  /** `server`: for those that are told the address. The others read NATIVELY_API_URL. */
+  const sites = (server) => ({
     'embeddings': () => new m.NativelyEmbeddingProvider(API_KEY).embed('x'),
     'embeddings, trial': () => new m.NativelyEmbeddingProvider('__trial__', { trialToken: 'natively_trial_x' }).embed('x'),
-    'rerank': () => rerank({ providerId: 'natively', baseUrl: `${API}/v1` }),
-    'speech session': () => m.resolveRelaySession({ apiKey: API_KEY, channel: 'mic', language: 'en-US', languageAlternates: [], sampleRate: 16000, audioChannels: 1, appVersion: '3.4.0', platform: 'win32', controlPlaneBaseUrl: API }),
-    'repository brief': () => m.createRepoBriefClient({ baseUrl: API, getKey: () => API_KEY, fetchImpl: (...a) => fetch(...a) }).request('github.com/a/b'),
-    'share link': () => m.createShareLink({ v: 1 }, { apiBase: API, apiKey: API_KEY }),
-    'review state (launch)': () => review().syncWithBackend(API_KEY, HWID),
-    'review usage': () => review().reportUsage(API_KEY, HWID, 1),
-    'review event': () => review().reportEvent(null, HWID, { type: 'shown' }),
+    'rerank': () => rerank({ providerId: 'natively', baseUrl: `${server}/v1` }),
+    'speech session': () => m.resolveRelaySession({ apiKey: API_KEY, channel: 'mic', language: 'en-US', languageAlternates: [], sampleRate: 16000, audioChannels: 1, appVersion: '3.4.0', platform: 'win32', controlPlaneBaseUrl: server }),
+    'repository brief': () => m.createRepoBriefClient({ baseUrl: server, getKey: () => API_KEY, fetchImpl: (...a) => fetch(...a) }).request('github.com/a/b'),
+    'share link': () => m.createShareLink({ v: 1 }, { apiBase: server, apiKey: API_KEY }),
     'review': () => review().submitReview(API_KEY, HWID, REVIEW),
     'review testimonial': () => review().updateTestimonial(API_KEY, HWID, 'r1', { name: null, role: null, company: null, can_use_publicly: false, display_name_publicly: false }),
     'review state': () => review().getPromptState(API_KEY, HWID),
@@ -634,17 +653,19 @@ describe('call sites', () => {
     'chat, streamed': async () => { for await (const _ of nativeHelper().streamWithNatively('hello')) { /* drain */ } },
     ...(hasPremium ? {
       'search': () => new m.NativelySearchProvider(API_KEY).search('q'),
-      'Auto Answer model links': () => m.DeciderModelInstaller.prototype.requestLinks.call({ deps: { apiBase: API } }, { kind: 'pro', key: DODO, provider: 'dodo' }, '1', 'q4'),
+      'Auto Answer model links': () => m.DeciderModelInstaller.prototype.requestLinks.call({ deps: { apiBase: server } }, { kind: 'pro', key: DODO, provider: 'dodo' }, '1', 'q4'),
     } : {}),
-  };
+  });
 
-  for (const [name, run] of Object.entries(SITES)) {
-    test(`${name}: to our server, with both headers; with no real id, without a device`, async () => {
+  // In Peepshow no source is set, so these send no header (above). With one set
+  // by hand, they show the only place where the headers could go.
+  for (const [name, run] of Object.entries(sites(OWN))) {
+    test(`${name}: to the configured server, with both headers; with no real id, without a device`, async () => {
       source(HWID, { key: DODO, provider: 'dodo' });
       await Promise.resolve(run()).catch(() => {});
       assert.ok(calls.length >= 1, 'a request was made');
       for (const c of calls) {
-        assert.ok(isOurs(c.url), c.url);
+        assert.ok(isSameServer(c.url, [OWN]), c.url);
         assert.deepEqual(identityNames(c.headers), BOTH);
         assert.equal(c.headers['x-natively-device'], HWID);
         assert.equal(c.headers['x-natively-licence'], DODO_HASH);
@@ -657,7 +678,20 @@ describe('call sites', () => {
     });
   }
 
-  test('speech: the connection to our server carries them, a regional relay\'s does not', async () => {
+  test('told to use Natively\'s server, which is not the configured one: neither header', async () => {
+    source(HWID, { key: DODO, provider: 'dodo' });
+    const told = ['rerank', 'speech session', 'repository brief', 'share link'];
+    for (const name of told) await Promise.resolve(sites(API)[name]()).catch(() => {});
+    assert.deepEqual(calls.map((c) => [new URL(c.url).origin, identityNames(c.headers)]), told.map(() => [API, []]));
+  });
+  test('the review prompt tells no one of a launch, a session or an answer', async () => {
+    source(HWID, { key: DODO, provider: 'dodo' });
+    await review().syncWithBackend(API_KEY, HWID);
+    await review().reportUsage(API_KEY, HWID, 1);
+    await review().reportEvent(null, HWID, { type: 'shown' });
+    assert.deepEqual(calls, []);
+  });
+  test('speech: neither the connection to Natively\'s server nor a regional relay\'s carries them', async () => {
     source(HWID, { key: DODO, provider: 'dodo' });
     const flags = (on) => ({ isRelayEnabled: () => on, getForceRegion: () => null, isRailwayFallbackEnabled: () => true, getMaxSampleRate: () => 48000, getMaxChannels: () => 1, getAllowDualStream: () => true });
     const relay = 'wss://us.relay.example.test/v1/transcribe';
@@ -668,7 +702,7 @@ describe('call sites', () => {
       regional.start();
       await settle();
       const { ws } = globalThis.__identityTest;
-      assert.deepEqual(ws.map((w) => [w.url, identityNames(w.headers)]).sort(), [['wss://api.natively.software/v1/transcribe', BOTH], [relay, []]]);
+      assert.deepEqual(ws.map((w) => [w.url, identityNames(w.headers)]).sort(), [['wss://api.natively.software/v1/transcribe', []], [relay, []]]);
     } finally { direct.stop(); regional.stop(); }
   });
   test('the shared rerank client: OpenRouter, Jina, Voyage and a custom server get neither', async () => {
@@ -689,12 +723,14 @@ describe('call sites', () => {
     await m.DeciderModelInstaller.prototype.downloadGraph.call({ deps: {} }, [{ sha256: 'x', bytes: 1, url: 'https://storage.example.test/part0' }], dest, 'x', undefined, () => {}).catch(() => {});
     assert.deepEqual(calls.map((c) => [c.url, identityNames(c.headers)]), [['https://storage.example.test/part0', []]]);
   });
-  test('NATIVELY_API_URL moves what counts as our server', () => {
+  test('only NATIVELY_API_URL makes a server ours: Natively\'s is not, whether it is set or not', () => {
     source(HWID, null);
     assert.deepEqual(m.nativelyIdentityHeaders('http://localhost:3000/v1/embed'), {});
     process.env.NATIVELY_API_URL = 'http://localhost:3000';
     assert.deepEqual(m.nativelyIdentityHeaders('http://localhost:3000/v1/embed'), { 'x-natively-device': HWID });
-    assert.deepEqual(m.nativelyIdentityHeaders(`${API}/v1/search`), { 'x-natively-device': HWID }, 'search and speech always go to production');
+    assert.deepEqual(m.nativelyIdentityHeaders(`${API}/v1/search`), {}, 'search and speech always go there');
+    delete process.env.NATIVELY_API_URL;
+    assert.deepEqual(m.nativelyIdentityHeaders(`${API}/v1/search`), {});
   });
   test('nothing wired (a worker, a test), or a source that throws: no header, no throw', () => {
     delete globalThis[SLOT];
@@ -710,18 +746,18 @@ describe('call sites', () => {
 const AUTH = new Set(['x-natively-key', 'x-trial-token']);
 const IDENTITY_CALL = /\b(?:nativelyIdentityHeaders|identityHeaders)\(/;
 const SENDERS = new Set(['fetch', 'fetchImpl', 'doFetch', 'f', 'httpRequest', 'fetchWithRetry', 'WebSocket']);
-const OUR_BASE = /nativelyApiBase\(\)|https:\/\/api\.natively\.software\b|process\.env\.NATIVELY_API_URL/;
+const OUR_BASE = /nativelyApiBase\(\)|process\.env\.NATIVELY_API_URL/;
 /**
  * Places that hand the headers to something else that sends them, with the line
  * that says where that goes. A new one has to be added here, and looked at.
+ * Upstream's relay and nativelyIdentityWiring.ts are not: in Peepshow they hand
+ * nothing on, and the scan names them if they do again.
  */
 const HANDED_ON = {
   'electron/main.ts': [/createTrainingUploader\(\{[^}]*?apiBase: \(\) => nativelyApiBase\(\),/],
   'electron/services/FunnelTelemetry.ts': [/endpoint: this\.endpoint\('funnel'\)/, /nativelyIdentityHeaders\(this\.endpoint\('funnel'\)\)/, /if \(!dev\) return `\$\{NATIVELY_API_URL\}\/v1\/telemetry\/\$\{name\}`/, /const NATIVELY_API_URL = nativelyApiBase\(\)/],
-  'electron/services/telemetry/desktopRelay.ts': [/process\.env\.NATIVELY_TELEMETRY_ENDPOINT \|\| `\$\{nativelyApiBase\(\)\}\/v1\/telemetry\/desktop`/],
   'electron/services/diagnosticReportWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/diagnostics\/report`/],
-  'electron/services/nativelyIdentityWiring.ts': [/endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/licence\/identify`/, /endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/evidence\/presence`/],
-  // The pure presence core posts to the endpoint the wiring gives it (above).
+  // The pure presence core posts to the endpoint it is given; nothing in Peepshow gives it one.
   'electron/services/evidencePresenceCore.mjs': [/fetchImpl\(endpoint, \{/],
   'electron/rag/providers/NativelyEmbeddingProvider.ts': [/nativelyIdentityHeaders\(this\.baseUrl\)/, /fetch\(`\$\{this\.baseUrl\}\/v1\/embed`/],
   'src/lib/funnel/funnelClient.mjs': [/fetchImpl\(deps\.endpoint, \{/],
@@ -832,6 +868,7 @@ describe('contract', () => {
     assert.equal(t("function a(h, k) { h['x-trial-token'] = k; }"), 1);
     assert.equal(t("const B = nativelyApiBase(); async function a(k) { await fetch(`${B}/v1/x`, { headers: { ...nativelyIdentityHeaders(), 'x-natively-key': k } }); }"), 0);
     assert.equal(t("async function a() { await fetch('https://api.openai.com/v1', { headers: { ...nativelyIdentityHeaders() } }); }"), 1, 'device to a third party');
+    assert.equal(t("async function a() { await fetch('https://api.natively.software/v1', { headers: { ...nativelyIdentityHeaders() } }); }"), 1, 'device to Natively, whatever server is configured');
     assert.equal(t("async function a() { const headers = { ...nativelyIdentityHeaders() }; await fetch(`${nativelyApiBase()}/a`, { headers }); await fetch('https://api.gumroad.com', { headers }); }"), 1, 'the same headers, two hosts');
     assert.equal(t("async function a(base) { await fetch(`${base}/v1`, { headers: { ...nativelyIdentityHeaders() } }); }"), 1, 'an unknown base must be passed in');
     assert.equal(t("async function a(base) { await fetch(`${base}/v1`, { headers: { ...nativelyIdentityHeaders(base) } }); }"), 0);
@@ -849,5 +886,4 @@ describe('contract', () => {
     const omitted = /\/\^\((authorization\|[^)]*\([^)]*\)[^)]*)\)\$\/i/.exec(read('electron/llm/providerPayloadCapture.ts'))?.[1];
     for (const name of ['x-natively-key', 'x-trial-token', 'x-natively-device', 'x-natively-licence']) assert.match(name, new RegExp(`^(${omitted})$`, 'i'));
   });
-  test('the relay gets them through its headers option', () => assert.match(read('electron/services/telemetry/desktopRelay.ts'), /headers: \(\) => nativelyIdentityHeaders\(endpoint\),/));
 });

@@ -3,6 +3,7 @@ import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getAppSessionId } from '../UsageOutbox';
+import { mainErrorProps } from './desktopRelayCore.mjs';
 
 export function desktopRelayEnabled(_env: NodeJS.ProcessEnv = process.env): boolean { return false; }
 export function launchId(): string { return getAppSessionId(); }
@@ -12,11 +13,16 @@ export function startDesktopRelay(): null {
 }
 export function saveDesktopRelaySync(): void {}
 export function stopAndSaveDesktopRelaySync(): void {}
+/** What an official build left in this profile, waiting to be sent: errors, and events with the ids of the install and the device. */
 export function clearDesktopRelay(): void {
-    try { fs.rmSync(path.join(app.getPath('userData'), 'telemetry_outbox.json'), { force: true }); } catch { /* best effort */ }
+    for (const name of ['telemetry_outbox.json', 'funnel_queue.json']) {
+        try { fs.rmSync(path.join(app.getPath('userData'), name), { force: true }); } catch { /* best effort */ }
+    }
 }
+/** Into the log on this computer: which error and where, never its text. Nothing is relayed. */
 export function reportMainError(kind: 'uncaught_exception' | 'unhandled_rejection', err: unknown): void {
-    // Retain local crash handling, but nothing is relayed.
-    void kind;
-    void err;
+    try {
+        const { telemetryService } = require('./TelemetryService');
+        telemetryService.track({ name: 'main_error', status: 'error', properties: mainErrorProps(kind, err) });
+    } catch { /* never from a crash handler */ }
 }

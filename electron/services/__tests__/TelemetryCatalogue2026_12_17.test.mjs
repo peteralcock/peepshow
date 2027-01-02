@@ -9,8 +9,9 @@
 //   - no field is named like something the server drops (a hardware id, a
 //     licence, a key) or like content the sanitizer redacts;
 //   - every entry says what it tells a reader, and every field what it means;
-//   - TelemetryService applies it: `expected` reaches the record, `relay: false`
-//     stays in the local log, an unknown name is flagged and warned about once.
+//   - TelemetryService applies it: `expected` reaches the record, an unknown name
+//     is flagged and warned about once. The record goes to the log on this
+//     computer and nowhere else (LocalDiagnosticsStayLocal2027_01_02.test.mjs).
 //
 // Pure file reads plus TelemetryService.ts bundled with esbuild in-process (the
 // NativeOomTrace test's pattern), so no `npm run build:electron` is needed.
@@ -24,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 import ts from 'typescript'
 import { filterByCatalogue, routeByCatalogue, catalogueEntries } from '../telemetry/catalogueCore.mjs'
-import { createDesktopRelay } from '../telemetry/desktopRelayCore.mjs'
+import { recordedBy } from './localLogHarness.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')
@@ -285,7 +286,7 @@ describe('the catalogue covers what the code sends', () => {
     assert.deepEqual(missing, [], 'add these to eventCatalogue.json')
     // The scan itself still finds the senders it is meant to see.
     const found = new Set(sites.flatMap((s) => s.names))
-    for (const n of ['app_start', 'stt_error', 'main_error', 'update_error', 'credential_storage_status', 'rag_hit', 'rag_miss', 'repair_used', 'question_submitted', 'what_to_answer_clicked', 'first_useful_token']) assert.ok(found.has(n), `scan sees ${n}`)
+    for (const n of ['app_start', 'stt_error', 'main_error', 'credential_storage_status', 'rag_hit', 'rag_miss', 'repair_used', 'question_submitted', 'what_to_answer_clicked', 'first_useful_token']) assert.ok(found.has(n), `scan sees ${n}`)
     // Settings, windows and shortcuts (telemetry/settingsWindowsShortcuts.ts, 2026-12-17).
     for (const n of ['setting_changed', 'overlay_visibility', 'click_through', 'displays_changed', 'overlay_offscreen', 'renderer_gone', 'renderer_unresponsive', 'renderer_responsive', 'shortcuts_registered', 'shortcut_refused']) assert.ok(found.has(n), `scan sees ${n}`)
   })
@@ -448,67 +449,34 @@ async function loadTelemetryService() {
   return import(pathToFileURL(out).href)
 }
 const svcMod = await loadTelemetryService()
-// The PostHog sink of these tests really sent their made-up events (28 per run). withFetch() below still sees its own.
-globalThis.fetch = async () => ({ ok: true })
 
+/** A recorder with a log of its own, and the events in it. */
 function harness(catalogue) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-svc-'))
-  const logFilePath = path.join(dir, 'telemetry.jsonl')
-  const posts = []
-  const relay = createDesktopRelay({ endpoint: 'https://x.test/v1/telemetry/desktop', getInstallId: () => 'i', getToken: () => 't', fetchImpl: async (u, o) => { posts.push(JSON.parse(o.body)); return { status: 200 } }, setTimer: () => 0, clearTimer: () => {} })
-  const svc = new svcMod.TelemetryService({ logFilePath, sinks: [{ name: 'natively', enabled: true }, { name: 'posthog', enabled: true, apiKey: 'k' }], ...(catalogue ? { catalogue } : {}) })
-  svc.setRelay((r) => relay.enqueue(r))
-  const local = () => (fs.existsSync(logFilePath) ? fs.readFileSync(logFilePath, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [])
-  return { svc, relay, posts, local }
-}
-function withFetch(fn) {
-  const orig = globalThis.fetch
-  const calls = []
-  globalThis.fetch = (u, o) => { calls.push({ u, o }); return Promise.resolve({ ok: true }) }
-  try { return fn(calls) } finally { globalThis.fetch = orig }
+  const svc = new svcMod.TelemetryService(catalogue ? { catalogue } : {})
+  const records = recordedBy(svc)
+  return { svc, records }
 }
 
 describe('TelemetryService enforces the catalogue', () => {
-  test('expected: true sets properties.expected on the local and the relayed record, up to the POST body', async () => {
+  test('expected: true sets properties.expected on the record', () => {
     const h = harness(FIXTURE)
     h.svc.track({ name: 'shortcut_refused', properties: { action: 'ask', accelerator: 'Cmd+Enter' } })
-    assert.deepEqual(h.local()[0].properties, { action: 'ask', expected: true })
-    assert.equal(h.relay.size(), 1)
-    assert.deepEqual(h.relay.snapshot()[0].properties, { action: 'ask', expected: true })
-    assert.equal(await h.relay.flushNow(), 'sent')
-    assert.deepEqual(h.posts[0].events.map((e) => [e.name, e.properties]), [['shortcut_refused', { action: 'ask', expected: true }]])
+    assert.deepEqual(h.records[0].properties, { action: 'ask', expected: true })
     // A caller may mark one event expected (a denied permission among granted ones).
     const real = harness()
     real.svc.track({ name: 'stt_error', status: 'error', properties: { kind: 'auth', channel: 'mic', expected: true } })
-    assert.equal(real.relay.snapshot()[0].properties.expected, true)
+    assert.equal(real.records[0].properties.expected, true)
   })
 
-  test('relay: false never reaches the relay queue or any other remote sink; the local log keeps it', () => {
+  test('relay: false changes nothing here: every event is in the log', () => {
     const h = harness(FIXTURE)
-    withFetch((calls) => {
-      h.svc.track({ name: 'answer_finished', properties: { route: 'natively', total_ms: 900 } })
-      assert.equal(h.relay.size(), 0, 'not queued for the relay')
-      assert.equal(calls.length, 0, 'not sent to posthog either')
-      h.svc.track({ name: 'shortcut_refused', properties: { action: 'ask' } })
-      assert.equal(h.relay.size(), 1)
-      assert.equal(calls.length, 1)
-    })
-    assert.deepEqual(h.local().map((r) => r.name), ['answer_finished', 'shortcut_refused'])
-    assert.deepEqual(h.local()[0].properties, { route: 'natively', total_ms: 900 })
+    h.svc.track({ name: 'answer_finished', properties: { route: 'natively', total_ms: 900 } })
+    h.svc.track({ name: 'shortcut_refused', properties: { action: 'ask' } })
+    assert.deepEqual(h.records.map((r) => r.name), ['answer_finished', 'shortcut_refused'])
+    assert.deepEqual(h.records[0].properties, { route: 'natively', total_ms: 900 })
   })
 
-  test('the in-app Sentry sink skips an expected failure, as the server does', () => {
-    const svc = new svcMod.TelemetryService({ localEnabled: false, sinks: [{ name: 'sentry', enabled: true, dsn: 'https://k@o1.ingest.sentry.io/1' }] })
-    withFetch((calls) => {
-      svc.track({ name: 'stt_error', status: 'error', properties: { kind: 'auth', channel: 'mic', expected: true } })
-      assert.equal(calls.length, 0)
-      svc.track({ name: 'stt_error', status: 'error', properties: { kind: 'auth', channel: 'mic' } })
-      assert.equal(calls.length, 1)
-      assert.match(calls[0].u, /ingest\.sentry\.io\/api\/1\/envelope/)
-    })
-  })
-
-  test('an unknown name is sent flagged, with today\'s sanitized fields, and warns once per name', () => {
+  test('an unknown name is recorded flagged, with its fields sanitized, and warns once per name', () => {
     const h = harness()
     const warned = []
     const orig = console.warn
@@ -518,7 +486,7 @@ describe('TelemetryService enforces the catalogue', () => {
       h.svc.track({ name: 'made_up_event', properties: {} })
       h.svc.track({ name: 'another_made_up', properties: {} })
     } finally { console.warn = orig }
-    const rec = h.relay.snapshot()[0]
+    const rec = h.records[0]
     assert.equal(rec.properties.uncatalogued, true)
     assert.equal(rec.properties.region, 'us')
     assert.ok(!JSON.stringify(rec).includes('sk-abcdefghij') && !JSON.stringify(rec).includes('hello there'))
@@ -526,14 +494,12 @@ describe('TelemetryService enforces the catalogue', () => {
     assert.equal(warned.filter((w) => w.includes('another_made_up')).length, 1)
   })
 
-  test('a catalogued event loses its unlisted fields everywhere; debug metadata stays in the local log only', () => {
+  test('a catalogued event loses its unlisted fields; debug metadata is kept beside the listed ones', () => {
     const h = harness()
     h.svc.setDebugMetadata({ answerType: 'coding_question_answer' })
     h.svc.track({ name: 'provider_error', provider: 'openai', status: 'error', properties: { path: 'text', stage: 'race_exhausted', attempt: 2 } })
-    assert.deepEqual(h.relay.snapshot()[0].properties, { path: 'text', stage: 'race_exhausted' })
-    assert.equal(h.local()[0].properties.attempt, undefined)
-    assert.equal(h.local()[0].properties.debug.answerType, 'coding_question_answer')
-    assert.equal(h.relay.snapshot()[0].provider, 'openai', 'record fields are untouched')
+    assert.deepEqual(h.records[0].properties, { path: 'text', stage: 'race_exhausted', debug: { answerType: 'coding_question_answer' } })
+    assert.equal(h.records[0].provider, 'openai', 'record fields are untouched')
   })
 
   test('error_message is kept only scrubbed and at most 300 characters', () => {
@@ -567,6 +533,7 @@ async function loadSource(rel) {
   const result = await build({
     entryPoints: [path.join(ROOT, rel)], bundle: true, format: 'cjs', platform: 'node', packages: 'external',
     loader: { '.node': 'empty' }, write: false, logLevel: 'silent',
+    external: ['../../premium/*'], // not in this repository, and asked for only when a licence is read
   })
   const out = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'telemetry-sender-')), 'sender.cjs')
   fs.writeFileSync(out, result.outputFiles[0].text)
@@ -588,7 +555,7 @@ describe('failure events say why', () => {
     const run = async (opts) => {
       const h = harness()
       await verifyCodingAnswer({ languageAvailable: async () => true, onEvent: (name, properties) => h.svc.track({ name, properties }), ...opts })
-      return h.relay.snapshot()
+      return [...h.records]
     }
     const answer = (lang, code, spec) => `## Code\n\n\`\`\`${lang}\n${code}\n\`\`\`\n\n<verification_spec>\n${JSON.stringify(spec)}\n</verification_spec>`
     const python = answer('python', 'def f(x): return x+1', { entry: 'f', language: 'python', cases: [{ input: [2], expected: 4 }] })
@@ -624,7 +591,7 @@ describe('failure events say why', () => {
       await new RerankerRegistry({ isEnabled: () => true, source: null, timeoutMs: 20, onOutcome: (o) => outcomes.push(o), ...options }).resolvePort().rerank('q', ['a', 'b'])
       const h = harness()
       h.svc.track({ name: 'extension_rerank', properties: rerankTelemetryProps(outcomes.at(-1)) })
-      return h.relay.snapshot()[0].properties
+      return h.records[0].properties
     }
     const boom = async () => { throw Object.assign(new TypeError('acme-rerank-v2 is not on rerank.globex.example'), { status: 404, code: 'acme_gone' }) }
     const own = { batchSize: 1, rerank: boom, userRunAi: new OpenRouterReranker({ providerId: 'custom' }).userRunAi }
@@ -653,7 +620,7 @@ describe('failure events say why', () => {
     const track = (outcome) => {
       const h = harness()
       h.svc.track({ name: 'extension_rerank', properties: mod.rerankTelemetryProps(outcome) })
-      const [rec] = h.relay.snapshot()
+      const [rec] = h.records
       if (rec.properties.reason) seen.add(rec.properties.reason)
       return rec
     }

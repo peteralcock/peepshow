@@ -1,5 +1,9 @@
 // Campaign 2 client tests — the durable usage outbox (§35 BYOK / sessions).
 //
+// Peepshow writes nothing into this queue and sends nothing from it: the last
+// two describes. The table is still in the database, with what the official
+// app may have left in it, so the promises it makes are still tested.
+//
 // Runs against the REAL compiled DatabaseManager and a REAL SQLite file, not a
 // stand-in. The whole point of this queue is that it survives restarts, crashes
 // and offline periods, and an in-memory fake cannot demonstrate any of that —
@@ -280,10 +284,10 @@ describe('feature instrumentation', () => {
 // `usageOutbox` reachable from usageInstrumentation.js is not necessarily the
 // same object a test can monkey-patch through UsageOutbox.js. Reading the rows
 // back out of the queue sidesteps both and proves the stronger claim: that
-// instrumentation actually reaches durable storage.
+// nothing reaches durable storage.
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('runTracked outcome classification', () => {
+describe('runTracked hands on what the handler gave, and writes nothing', () => {
   const INSTR_PATH = path.join(REPO, 'dist-electron/electron/services/usageInstrumentation.js');
   const have = fs.existsSync(INSTR_PATH);
   let tdir;
@@ -297,6 +301,9 @@ describe('runTracked outcome classification', () => {
     const { DatabaseManager } = require(DBM_PATH);
     DatabaseManager.instance = null;
     tdb = DatabaseManager.getInstance();
+    // The cases below expect an empty queue: first a row of our own, to show that one would be found.
+    tdb.enqueueUsageEvent('own-1', 'ledger', { event_type: 'feature_started' });
+    assert.equal(drain().length, 1, 'the queue works');
   });
 
   after(() => {
@@ -312,103 +319,46 @@ describe('runTracked outcome classification', () => {
     return rows.map((r) => r.payload);
   }
 
-  test('a normal return is one started + one completed', { skip: have ? false : 'needs build' }, async () => {
+  test('what a handler returns reaches the caller as it is, and nothing is written', { skip: have ? false : 'needs build' }, async () => {
+    // The three ways to return: an answer, an error object, an empty result.
     const { runTracked } = require(INSTR_PATH);
     drain();
-    const out = await runTracked('mode_execution', async () => ({ answer: 'ok' }));
-    assert.deepEqual(out, { answer: 'ok' });
-    const ev = drain();
-    assert.deepEqual(ev.map((e) => e.event_type), ['feature_started', 'feature_completed']);
-    assert.equal(ev[1].event_status, 'completed');
-    assert.equal(ev[0].feature_session_id, ev[1].feature_session_id, 'both events share one feature session');
+    const answer = { answer: 'ok' };
+    const error = { answer: null, error: 'Invalid image path' };
+    const empty = { clarification: null };
+    assert.equal(await runTracked('mode_execution', async () => answer), answer);
+    assert.equal(await runTracked('technical_interview', async () => error), error);
+    assert.equal(await runTracked('mode_execution', async () => empty, { failedIf: (r) => r.clarification === null }), empty);
+    assert.deepEqual(drain(), []);
   });
 
-  test('an error-object return is FAILED, not completed', { skip: have ? false : 'needs build' }, async () => {
-    // The bug a review caught in generate-what-to-say: a handler that returns
-    // `{ answer: null, error }` instead of throwing looked like a success.
-    const { runTracked } = require(INSTR_PATH);
-    drain();
-    await runTracked('technical_interview', async () => ({ answer: null, error: 'Invalid image path' }));
-    const ev = drain();
-    assert.deepEqual(ev.map((e) => e.event_type), ['feature_started', 'feature_failed']);
-    assert.equal(ev[1].event_status, 'failed');
-    // And the raw message never leaves the machine.
-    assert.equal(JSON.stringify(ev[1]).includes('Invalid image path'), false);
-  });
-
-  test('a throw is FAILED and the error still reaches the caller', { skip: have ? false : 'needs build' }, async () => {
+  test('a throw reaches the caller, and nothing is written', { skip: have ? false : 'needs build' }, async () => {
     const { runTracked } = require(INSTR_PATH);
     drain();
     const boom = new Error('upstream 429 rate limit');
     let caught = null;
     await runTracked('meeting_copilot', async () => { throw boom; }).catch((e) => { caught = e; });
     assert.equal(caught, boom, 'instrumentation must never alter control flow');
-    const ev = drain();
-    assert.equal(ev[1].event_type, 'feature_failed');
-    assert.equal(ev[1].failure_code, 'PROVIDER_RATE_LIMIT');
-    assert.equal(JSON.stringify(ev[1]).includes('upstream 429'), false, 'raw messages are never shipped');
+    assert.deepEqual(drain(), []);
   });
 
-  test('a null primary result is FAILED when the handler says so', { skip: have ? false : 'needs build' }, async () => {
-    // generate-clarify returns { clarification: null } without throwing when it
-    // could not produce anything. That is a non-delivery, not a completion.
-    const { runTracked } = require(INSTR_PATH);
-    drain();
-    await runTracked('mode_execution', async () => ({ clarification: null }),
-      { failedIf: (r) => !r || r.clarification === null });
-    const ev = drain();
-    assert.equal(ev[1].event_type, 'feature_failed');
-  });
-
-  test('exactly ONE terminal event is emitted per execution', { skip: have ? false : 'needs build' }, async () => {
-    const { runTracked } = require(INSTR_PATH);
-    drain();
-    await runTracked('mode_execution', async () => ({ ok: true }));
-    const terminals = drain().filter((e) => e.event_type !== 'feature_started');
-    assert.equal(terminals.length, 1, 'a double terminal would inflate every count derived from it');
-  });
-
-  test('a throwing failedIf predicate cannot decide the outcome', { skip: have ? false : 'needs build' }, async () => {
+  test('a throwing failedIf predicate does not cost the caller the result, and nothing is written', { skip: have ? false : 'needs build' }, async () => {
     const { runTracked } = require(INSTR_PATH);
     drain();
     const result = await runTracked('mode_execution', async () => ({ ok: true }),
       { failedIf: () => { throw new Error('bad predicate'); } });
     assert.deepEqual(result, { ok: true }, 'the handler result is returned regardless');
-    assert.equal(drain()[1].event_type, 'feature_completed');
-  });
-
-  test('a duration is recorded on the terminal event', { skip: have ? false : 'needs build' }, async () => {
-    const { runTracked } = require(INSTR_PATH);
-    drain();
-    await runTracked('jd_analysis', async () => { await new Promise((r) => setTimeout(r, 15)); return { ok: true }; });
-    const ev = drain();
-    assert.ok(Number.isInteger(ev[1].reported_duration_ms));
-    assert.ok(ev[1].reported_duration_ms >= 10, `expected >=10ms, got ${ev[1].reported_duration_ms}`);
-  });
-
-  test('events carry pseudonymous context and no content', { skip: have ? false : 'needs build' }, async () => {
-    const { runTracked } = require(INSTR_PATH);
-    drain();
-    await runTracked('technical_interview', async () => ({ ok: true }));
-    const ev = drain();
-    assert.equal(ev[1].feature, 'technical_interview');
-    assert.equal(ev[1].platform, process.platform);
-    assert.ok(ev[1].app_session_id, 'app session id present (§16)');
-    assert.ok(ev[1].client_event_ts, 'client claim present; the server still stamps its own time');
-    for (const banned of ['prompt', 'answer', 'transcript', 'resume', 'content', 'license_id', 'email']) {
-      assert.equal(Object.keys(ev[1]).includes(banned), false, `${banned} must never be emitted`);
-    }
+    assert.deepEqual(drain(), []);
   });
 });
 
-// ── Flag polarity (2026-08-27) ───────────────────────────────────────────────
+// ── Off, whatever the flag says ──────────────────────────────────────────────
 //
-// The outbox shipped on 2026-08-14 gated behind NATIVELY_USAGE_OUTBOX_ENABLED,
-// a variable a packaged Electron app can never see — it is not set by the app,
-// and a launch from the Dock or the Start menu inherits no environment. The
-// result was a subsystem that looked shipped and recorded nothing at all in
-// production. These tests pin the inverted default so that cannot recur.
-describe('outbox flag polarity', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
+// The official app writes every use of a feature into this queue, unless
+// NATIVELY_USAGE_OUTBOX_ENABLED says not to, and uploads the queue with the
+// Natively key. In Peepshow no value of the flag turns that on. Both apps use
+// the same folder, so what the official one left in the queue may be there.
+describe('the outbox is off, whatever NATIVELY_USAGE_OUTBOX_ENABLED says', { skip: HAVE_BUILD ? false : 'run `npm run build:electron` first' }, () => {
     const OUTBOX_PATH = path.join(REPO, 'dist-electron/electron/services/UsageOutbox.js');
     const ORIGINAL = process.env.NATIVELY_USAGE_OUTBOX_ENABLED;
 
@@ -417,65 +367,34 @@ describe('outbox flag polarity', { skip: HAVE_BUILD ? false : 'run `npm run buil
         else process.env.NATIVELY_USAGE_OUTBOX_ENABLED = ORIGINAL;
     });
 
-    test('an absent flag enables the outbox', () => {
-        const { usageOutbox } = require(OUTBOX_PATH);
-        delete process.env.NATIVELY_USAGE_OUTBOX_ENABLED;
-        assert.equal(usageOutbox.isEnabled(), true, 'absent must mean on');
-    });
-
-    test('only an explicit off-value disables it', () => {
-        const { usageOutbox } = require(OUTBOX_PATH);
-        for (const off of ['0', 'false', 'FALSE', 'off', 'no', ' 0 ']) {
-            process.env.NATIVELY_USAGE_OUTBOX_ENABLED = off;
-            assert.equal(usageOutbox.isEnabled(), false, `${JSON.stringify(off)} must disable`);
-        }
-        for (const on of ['1', 'true', 'yes', 'anything-else']) {
-            process.env.NATIVELY_USAGE_OUTBOX_ENABLED = on;
-            assert.equal(usageOutbox.isEnabled(), true, `${JSON.stringify(on)} must not disable`);
-        }
-    });
-
-    test('an empty value reads as absent, not as off', () => {
-        // `FOO=$UNSET_VAR` exports an empty string. A mis-templated launcher or
-        // CI config must not be able to silently take the outbox dark.
-        const { usageOutbox } = require(OUTBOX_PATH);
-        process.env.NATIVELY_USAGE_OUTBOX_ENABLED = '';
-        assert.equal(usageOutbox.isEnabled(), true, 'empty must mean absent');
-    });
-
-    // The three tests above only prove a boolean. This one proves the thing the
-    // boolean is FOR: that with no flag set, a recorded event actually lands in
-    // the local table. That is the exact failure that went unnoticed for two
-    // weeks — record() returned 'disabled' and wrote nothing, so the events were
-    // gone rather than merely undelivered, and no amount of fixing the server
-    // could get them back.
-    test('with no flag set, record() actually persists a row to the outbox table', () => {
-        const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-polarity-test-'));
+    test('nothing is recorded and nothing is sent, also not what the official app left in the queue', async () => {
+        const tdir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-outbox-off-test-'));
         const prevUserData = process.env.NATIVELY_TEST_USERDATA;
         process.env.NATIVELY_TEST_USERDATA = tdir;
-        delete process.env.NATIVELY_USAGE_OUTBOX_ENABLED;
+        const realFetch = globalThis.fetch;
+        const sent = [];
+        globalThis.fetch = async (url) => { sent.push(String(url)); return new Response('{}'); };
 
         const { DatabaseManager } = require(DBM_PATH);
         DatabaseManager.instance = null;
         const pdb = DatabaseManager.getInstance();
+        const { usageOutbox } = require(OUTBOX_PATH);
         try {
-            const { usageOutbox } = require(OUTBOX_PATH);
-            const result = usageOutbox.record({
-                event_type: 'feature_completed',
-                event_status: 'completed',
-                feature: 'mode_execution',
-                reported_duration_ms: 1234,
-            });
-            assert.notEqual(result, 'disabled', 'an absent flag must not disable recording');
-
-            const rows = pdb.claimUsageOutboxBatch(100, Date.now() + 10 ** 12);
-            assert.equal(rows.length, 1, 'exactly one row must be queued for delivery');
-            const payload = rows[0].payload;
-            assert.equal(payload.layer, 'ledger');
-            assert.equal(payload.event_type, 'feature_completed');
-            assert.equal(payload.feature, 'mode_execution');
-            assert.equal(payload.reported_duration_ms, 1234);
+            pdb.enqueueUsageEvent('left-1', 'ledger', { event_id: 'left-1', event_type: 'feature_completed' });
+            for (const flag of [undefined, '', '1', 'true', '0']) {
+                if (flag === undefined) delete process.env.NATIVELY_USAGE_OUTBOX_ENABLED;
+                else process.env.NATIVELY_USAGE_OUTBOX_ENABLED = flag;
+                // As main.ts does at launch, with a key saved.
+                usageOutbox.start(() => 'natively_sk_0123456789abcdef0123');
+                usageOutbox.record({ event_type: 'feature_completed', event_status: 'completed', feature: 'mode_execution' });
+                usageOutbox.recordTelemetry({ event_type: 'retrieval_completed' });
+                await usageOutbox.dispatchOnce();
+            }
+            const queue = pdb.claimUsageOutboxBatch(100, Date.now() + 10 ** 12).map((r) => [r.event_id, r.attempt_count]);
+            assert.deepEqual({ sent, queue }, { sent: [], queue: [['left-1', 0]] });
         } finally {
+            usageOutbox.stop();
+            globalThis.fetch = realFetch;
             try { pdb?.close?.(); } catch { /* ignore */ }
             DatabaseManager.instance = null;
             if (prevUserData === undefined) delete process.env.NATIVELY_TEST_USERDATA;

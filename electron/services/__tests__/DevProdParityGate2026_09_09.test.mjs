@@ -12,7 +12,8 @@
 //   - checkForUpdates(): with the same leaked NODE_ENV=development, the log
 //     showed "[AutoUpdater] Checking for update..." (the real
 //     autoUpdater.checkForUpdatesAndNotify() event), not the manual
-//     GitHub-API-only checkForUpdatesManual() path.
+//     GitHub-API-only checkForUpdatesManual() path. Peepshow takes neither:
+//     it checks for no update, so its button has nothing left to branch on.
 //   - test-inject-transcript / test-get-mode-context: with NODE_ENV=test
 //     leaked into the packaged launch, both now return
 //     {success:false,error:'test_only'} instead of executing, while an
@@ -46,16 +47,17 @@ test('Settings/Cropper/ModelSelector windows gate on app.isPackaged, not NODE_EN
   }
 });
 
-test('checkForUpdates() branches on app.isPackaged, not NODE_ENV', () => {
+test('checkForUpdates() is the same in every build: it only says that Peepshow does not update itself', () => {
   const src = read('electron/main.ts');
   const fn = src.slice(
     src.indexOf('public async checkForUpdates('),
-    src.indexOf('checkForUpdates failed'),
+    src.indexOf('public async downloadUpdate('),
   );
-  assert.match(fn, /if \(!app\.isPackaged\)/,
-    'checkForUpdates must gate on !app.isPackaged');
-  assert.doesNotMatch(fn, /process\.env\.NODE_ENV/,
-    'checkForUpdates must not read NODE_ENV directly any more');
+  assert.match(
+    fn,
+    /^public async checkForUpdates\(\): Promise<void> \{\s*this\.broadcast\('update-error', 'Peepshow does not update itself: [^']*'\);\s*\}\s*$/,
+    'checkForUpdates must be that sentence alone: no updater, no GitHub request, and no gate that a leaked NODE_ENV could open',
+  );
 });
 
 test('test-inject-transcript and test-get-mode-context require app.isPackaged to be false', () => {

@@ -6,13 +6,14 @@
 // a model's name went out also when the user had given it: the company's own
 // gateway, an Ollama model, an endpoint.
 //
+// Peepshow sends no statistics at all, and its Settings say so in place of the
+// switch. Whatever a window reads of it, on or off, nothing goes out.
+//
 // The service runs against a fake page. No platform branch: the same on macOS
 // and Windows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-
-const OPT_OUT = 'ga-disable-G-494RMJ2G6E';
 
 /** A window of its own: what it loaded, and what it sent. */
 async function page() {
@@ -21,7 +22,7 @@ async function page() {
   globalThis.window = globalThis;
   globalThis.localStorage = { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) };
   globalThis.document = { createElement: () => ({}), head: { appendChild: (el) => loaded.push(el.src) } };
-  for (const k of ['gtag', 'dataLayer', OPT_OUT]) delete globalThis[k];
+  for (const k of ['gtag', 'dataLayer']) delete globalThis[k];
   const { analytics, reportableModel } = await import(`../analytics.service.ts?${Math.random()}`);
   const sent = () => (globalThis.dataLayer ?? []).map((a) => [...a]).filter((a) => a[0] === 'event');
   return { analytics, reportableModel, loaded, sent };
@@ -40,7 +41,6 @@ test('switched off: nothing is loaded from Google and nothing is sent', async ()
   analytics.initAnalytics();
   assert.deepEqual(loaded, []);
   assert.deepEqual(sent(), []);
-  assert.equal(globalThis[OPT_OUT], true);
 });
 
 test('a switch that cannot be read counts as off', async () => {
@@ -49,28 +49,16 @@ test('a switch that cannot be read counts as off', async () => {
   assert.deepEqual(loaded, []);
 });
 
-test('switched off while the window is open: it stops, and starts again when it is switched on', async () => {
-  const { analytics, loaded, sent } = await page();
-  assert.equal(await analytics.startAnalytics(no, yes), true);
-  analytics.trackMeetingStarted();
-  assert.equal(sent().length, 1);
-  analytics.setStatisticsOff(true);
-  analytics.trackMeetingEnded();
-  analytics.trackAppClose();
-  assert.equal(sent().length, 1);
-  assert.equal(globalThis[OPT_OUT], true, 'and a loaded gtag.js is told to be quiet');
-  analytics.setStatisticsOff(false);
-  analytics.trackMeetingStarted();
-  assert.equal(sent().length, 2);
-  assert.equal(globalThis[OPT_OUT], false);
-  assert.equal(loaded.length, 1);
-});
-
-test('switched on in a window that opened with it off: it starts then', async () => {
-  const { analytics, loaded } = await page();
-  await analytics.startAnalytics(no, no);
-  analytics.setStatisticsOff(false);
-  assert.equal(loaded.length, 1);
+test('switched on, before the window opens or while it is open: nothing is loaded and nothing is sent either', async () => {
+  for (const atTheStart of [yes, no]) {
+    const { analytics, loaded, sent } = await page();
+    const running = await analytics.startAnalytics(no, atTheStart);
+    analytics.setStatisticsOff(false);
+    analytics.trackMeetingStarted();
+    analytics.trackMeetingEnded();
+    analytics.trackAppClose();
+    assert.deepEqual({ running, loaded, sent: sent() }, { running: false, loaded: [], sent: [] });
+  }
 });
 
 test('and never while the app is undetectable', async () => {
@@ -79,10 +67,9 @@ test('and never while the app is undetectable', async () => {
   analytics.setStatisticsOff(false);
   analytics.trackMeetingStarted();
   assert.deepEqual([loaded, sent()], [[], []]);
-  assert.equal(globalThis[OPT_OUT], true);
 });
 
-test('a model name the user may have typed is not told', async () => {
+test('a model name the user may have typed is not told, nor is any other', async () => {
   const { analytics, reportableModel, sent } = await page();
   for (const [name, told] of [
     ['litellm/acme-hr-screening', 'litellm'], ['ninerouter/vip', 'ninerouter'], ['ollama-acme-hr:latest', 'ollama'],
@@ -91,7 +78,8 @@ test('a model name the user may have typed is not told', async () => {
   ]) assert.equal(reportableModel(name), told, name);
   await analytics.startAnalytics(no, yes);
   analytics.trackModelUsed({ model_name: 'litellm/acme-hr-screening', provider_type: 'cloud', latency_ms: 5 });
-  assert.equal(sent()[0][2].model_name, 'litellm');
+  analytics.trackModelUsed({ model_name: 'any-model', provider_type: 'cloud', latency_ms: 5 });
+  assert.deepEqual(sent(), []);
 });
 
 test('every window hears of the switch', () => {

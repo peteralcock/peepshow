@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { analytics } from '../lib/analytics/analytics.service';
 
 /**
+ * (Peepshow: analytics.service.ts loads and sends nothing, so this starts nothing. Kept for merges from upstream.)
+ *
  * Starts analytics in one of the two large windows and says when it opened and closed.
  * The launcher is the app, the overlay is the assistant; no other window counts anything.
  *

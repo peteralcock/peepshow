@@ -1,11 +1,8 @@
-// Client TelemetryService remote sinks (PostHog / Axiom / Sentry) — the live
-// dispatch that was previously a no-op placeholder. Drives the COMPILED service
-// with a fake globalThis.fetch (no network). Proves:
-//   • PostHog: /capture/ POST with api_key + hashed distinct_id + event name
-//   • Axiom: ingest POST with Bearer token + _time + kind
-//   • Sentry: ONLY error-ish events ship an envelope; analytics events skipped
-//   • unconfigured sink (no credential) → silently skipped
-//   • a sink dispatch failure never throws / never breaks track()
+// Client TelemetryService remote sinks (PostHog / Axiom / Sentry): Peepshow has
+// none, whatever it is given. Drives the COMPILED service with a fake
+// globalThis.fetch (no network). Proves:
+//   • a sink with its key gets nothing; the event is in the local JSONL record
+//   • a log that cannot be written never breaks track()
 //   • secrets never appear in the local JSONL record
 
 import { test } from 'node:test';
@@ -18,99 +15,44 @@ import { pathToFileURL } from 'node:url';
 const telemetryPath = path.resolve(process.cwd(), 'dist-electron/electron/services/telemetry/TelemetryService.js');
 const { TelemetryService, parseClientSentryDsn } = await import(pathToFileURL(telemetryPath).href);
 
-function withFakeFetch(fn) {
-  const calls = [];
-  const orig = globalThis.fetch;
-  globalThis.fetch = (url, opts) => { calls.push({ url, opts }); return Promise.resolve({ ok: true }); };
-  try { return fn(calls); } finally { globalThis.fetch = orig; }
-}
-
 function tmpLog() {
   return path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tel-')), 'events.jsonl');
 }
 
-test('PostHog sink: /capture/ POST with api_key + distinct_id + event', () => {
-  withFakeFetch((calls) => {
-    const svc = new TelemetryService({
-      enabled: true, localEnabled: false, logFilePath: tmpLog(),
-      sinks: [{ name: 'posthog', enabled: true, apiKey: 'phk_test', endpoint: 'https://us.posthog.com/', distinctId: 'nd_abc' }],
-    });
-    svc.track({ name: 'relay_connected', properties: { region: 'us' } });
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, 'https://us.posthog.com/capture/');
-    const body = JSON.parse(calls[0].opts.body);
-    assert.equal(body.api_key, 'phk_test');
-    assert.equal(body.event, 'relay_connected');
-    assert.equal(body.distinct_id, 'nd_abc');
-    assert.equal(body.properties.region, 'us');
-  });
-});
-
-test('Axiom sink: ingest POST with Bearer token + _time + kind', () => {
-  withFakeFetch((calls) => {
-    const svc = new TelemetryService({
-      enabled: true, localEnabled: false, logFilePath: tmpLog(),
-      sinks: [{ name: 'axiom', enabled: true, apiKey: 'axm_tok', dataset: 'natively-desktop' }],
-    });
-    svc.track({ name: 'meeting_start', properties: { mode: 'interview' } });
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, 'https://api.axiom.co/v1/datasets/natively-desktop/ingest');
-    assert.match(calls[0].opts.headers.Authorization, /^Bearer axm_tok$/);
-    const arr = JSON.parse(calls[0].opts.body);
-    assert.equal(arr[0].kind, 'meeting_start');
-    assert.equal(arr[0].source, 'desktop');
-    assert.ok(arr[0]._time, 'has _time');
-  });
-});
-
-test('Sentry sink: error-ish events ship an envelope; analytics events are skipped', () => {
-  withFakeFetch((calls) => {
-    const svc = new TelemetryService({
-      enabled: true, localEnabled: false, logFilePath: tmpLog(),
-      sinks: [{ name: 'sentry', enabled: true, dsn: 'https://pub@o1.ingest.sentry.io/9', release: 'v2', environment: 'production' }],
-    });
-    // analytics event → skipped
-    svc.track({ name: 'meeting_start' });
-    assert.equal(calls.length, 0, 'non-error events do not go to Sentry');
-    // error event by status → shipped
-    svc.track({ name: 'provider_error', status: 'error', properties: { provider: 'deepgram' } });
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, 'https://o1.ingest.sentry.io/api/9/envelope/');
-    assert.equal(calls[0].opts.headers['Content-Type'], 'application/x-sentry-envelope');
-    const lines = calls[0].opts.body.trim().split('\n');
-    assert.equal(lines.length, 3, 'header + itemHeader + event');
-    const ev = JSON.parse(lines[2]);
-    assert.equal(ev.level, 'error');
-    assert.equal(ev.release, 'v2');
-    assert.equal(ev.tags.event, 'provider_error');
-  });
-});
-
-test('unconfigured sink (no credential) is silently skipped', () => {
-  withFakeFetch((calls) => {
-    const svc = new TelemetryService({
-      enabled: true, localEnabled: false, logFilePath: tmpLog(),
-      sinks: [{ name: 'posthog', enabled: true /* no apiKey */ }, { name: 'sentry', enabled: true /* no dsn */ }],
-    });
-    svc.track({ name: 'app_start' });
-    svc.track({ name: 'provider_error', status: 'error' });
-    assert.equal(calls.length, 0, 'no credential → no send');
-  });
-});
-
-test('a sink dispatch failure never throws and never breaks track()', () => {
+test('PostHog, Axiom and Sentry get nothing, each with its key: the events are in the local log only', async () => {
+  const calls = [];
   const orig = globalThis.fetch;
-  globalThis.fetch = () => { throw new Error('sync boom'); };
+  globalThis.fetch = (url) => { calls.push(url); return Promise.resolve({ ok: true }); };
   try {
+    const sinks = [
+      { name: 'posthog', enabled: true, apiKey: 'phk_test', endpoint: 'https://us.posthog.com/', distinctId: 'nd_abc' },
+      { name: 'axiom', enabled: true, apiKey: 'axm_tok', dataset: 'natively-desktop' },
+      { name: 'sentry', enabled: true, dsn: 'https://pub@o1.ingest.sentry.io/9', release: 'v2', environment: 'production' },
+    ];
     const logFile = tmpLog();
-    const svc = new TelemetryService({
-      enabled: true, localEnabled: true, logFilePath: logFile,
-      sinks: [{ name: 'posthog', enabled: true, apiKey: 'k' }],
-    });
-    assert.doesNotThrow(() => svc.track({ name: 'meeting_start' }));
-    // local sink still wrote despite the remote failure
-    assert.ok(fs.readFileSync(logFile, 'utf8').includes('meeting_start'), 'local JSONL unaffected');
+    const config = { enabled: true, localEnabled: true, logFilePath: logFile };
+    const given = new TelemetryService({ ...config, sinks });
+    const configured = new TelemetryService(config);
+    configured.configure({ sinks }); // the way main.ts hands them over
+    for (const svc of [given, configured]) {
+      svc.track({ name: 'meeting_start', properties: { mode: 'interview' } });
+      svc.track({ name: 'provider_error', status: 'error', properties: { provider: 'deepgram' } }); // the kind for Sentry
+    }
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(calls, []);
+    const names = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l).name);
+    assert.deepEqual(names, ['meeting_start', 'provider_error', 'meeting_start', 'provider_error']);
+    assert.deepEqual(fs.readdirSync(path.dirname(logFile)), ['events.jsonl'], 'nothing is kept for later');
   } finally { globalThis.fetch = orig; }
+});
+
+test('a log that cannot be written never breaks track()', () => {
+  const plainFile = tmpLog();
+  fs.writeFileSync(plainFile, '');
+  const logFile = path.join(plainFile, 'events.jsonl'); // a folder that cannot be made
+  const svc = new TelemetryService({ enabled: true, localEnabled: true, logFilePath: logFile });
+  assert.doesNotThrow(() => svc.track({ name: 'meeting_start' }));
+  assert.equal(fs.existsSync(logFile), false, 'precondition: it really could not be written');
 });
 
 test('local JSONL record never contains a sink credential', () => {

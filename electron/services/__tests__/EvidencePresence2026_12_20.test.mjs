@@ -3,6 +3,9 @@
 // saved in the app (POST /v1/evidence/presence). The server records the IP and the time
 // as dispute evidence; the app ignores the answer.
 //
+// Peepshow never checks in: it starts no client (the first case of 'wiring').
+// The core is still in the source, and what it promises is still tested.
+//
 // What must never happen: the raw licence key in the request, more than one
 // daily check-in a UTC day, a check-in from a dev build pointed at production,
 // a throw into the caller.
@@ -16,10 +19,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { build } from 'esbuild';
 import { createEvidencePresence } from '../evidencePresenceCore.mjs';
 import { createJsonFile } from '../telemetry/relayFiles.mjs';
 
+const require = createRequire(import.meta.url);
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const ENDPOINT = 'https://api.natively.software/v1/evidence/presence';
 const INSTALL = '3f1c2a9e-1111-4222-8333-444455556666';
@@ -29,7 +35,6 @@ const DODO_HASH = '69b1fa7d587edb6c3d35eeae3b6ef0cb58f6a82bf40a1c080c511c921c254
 const API_KEY = 'natively_sk_0123456789abcdef0123';
 const sha256 = (s) => createHash('sha256').update(s, 'utf8').digest('hex');
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
-const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 function memoryStore(initial = null) {
   let data = initial;
@@ -347,19 +352,36 @@ test('daily: the day is kept in the real JSON file across launches', async () =>
 
 // ── The app around the core ──────────────────────────────────────────────────
 describe('wiring', () => {
-  test('startNativelyIdentity builds the client: our server, the userData file, the Gumroad identifier\'s switch, a tick 60 s after the read and then hourly', () => {
-    const src = read('electron/services/nativelyIdentityWiring.ts');
-    assert.match(src, /endpoint: `\$\{nativelyApiBase\(\)\}\/v1\/evidence\/presence`/);
-    assert.match(src, /path\.join\(app\.getPath\('userData'\), 'evidence-presence\.json'\)/);
-    assert.equal(src.match(/isEnabled: \(\) => app\.isPackaged === true \|\| !!process\.env\.NATIVELY_API_URL/g)?.length, 2, 'the same switch as the Gumroad identifier');
-    assert.match(src, /getNativelyApiKey\(\)/);
-    assert.match(src, /setTimeout\(\(\) => \{[\s\S]*?presence\.dailyTick\(\);[\s\S]*?setInterval\([\s\S]*?\)\.unref\?\.\(\);[\s\S]*?\}, readAfterMs \+ DAILY_FIRST_AFTER_MS\)\.unref\?\.\(\);/);
-    // The user agent names the platform as a value in a string; that is the
-    // one use of process.platform allowed here, and it is not a branch.
-    const UA = 'userAgent: `Natively/${app.getVersion()} (${process.platform}; ${os.release()}; ${process.arch})`';
-    assert.ok(src.includes(UA), 'the app\'s user agent goes to the core');
-    assert.ok(!/process\.platform/.test(src.replace(UA, '')), 'the same on macOS and Windows: no platform branch');
-    assert.doesNotMatch(src, /telemetryEnabled|usageStatistics/, 'not gated by Usage statistics');
+  // All that a check-in needs is here: a packaged app, the install id in the
+  // folder it shares with the official app, a saved API key.
+  test('a licence is activated, and the app runs for three days with an API key saved: nothing is sent, nothing is written', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'natively-presence-'));
+    const stands = {
+      electron: { app: { isPackaged: true, getPath: () => dir, getVersion: () => '3.4.0' } },
+      CredentialsManager: { CredentialsManager: { getInstance: () => ({ getNativelyApiKey: () => API_KEY }) } },
+      nativeModuleLoader: { loadNativeModule: () => ({ getHardwareId: () => HWID }) },
+    };
+    const realFetch = globalThis.fetch;
+    const sent = [];
+    try {
+      fs.writeFileSync(path.join(dir, 'install_id.txt'), INSTALL);
+      const out = await build({
+        stdin: { contents: `export { startNativelyIdentity } from './electron/services/nativelyIdentityWiring'; export { licenceActivated } from './electron/services/nativelyIdentity';`, resolveDir: ROOT },
+        bundle: true, format: 'cjs', platform: 'node', write: false, logLevel: 'silent', external: ['electron', '*/CredentialsManager', '*/nativeModuleLoader'],
+      });
+      const m = { exports: {} };
+      new Function('module', 'exports', 'require', out.outputFiles[0].text)(m, m.exports, (id) => stands[path.posix.basename(id)] ?? require(id));
+      globalThis.fetch = async (url) => { sent.push(String(url)); return new Response(null, { status: 204 }); };
+      mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'], now: Date.parse('2026-12-20T09:00:00Z') });
+      m.exports.startNativelyIdentity();
+      m.exports.licenceActivated({ key: DODO, provider: 'dodo' });
+      for (let hour = 0; hour < 72; hour++) { mock.timers.tick(60 * 60_000); await settle(); }
+      assert.deepEqual({ sent, files: fs.readdirSync(dir) }, { sent: [], files: ['install_id.txt'] });
+    } finally {
+      mock.timers.reset();
+      globalThis.fetch = realFetch;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   const lm = path.join(ROOT, 'premium/electron/services/LicenseManager.ts');
