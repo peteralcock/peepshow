@@ -135,17 +135,16 @@ function expected(name, before, purpose = 'prepass') {
   const label = name.split(' | ')[2];
   // (a) Evin, 2026-10-01: with a local model selected, the PRE-PASS stays off
   //     cloud providers. Only rungs that keep the screenshot on the machine remain.
-  //     The after-the-answer RECORD is exempt (rule e below).
-  if (purpose === 'prepass' && LOCAL_SELECTIONS.has(label)) rungs = rungs.filter((r) => r.endsWith(' (local)'));
+  //     The same for the after-the-answer RECORD since 2027-01-02.
+  if (LOCAL_SELECTIONS.has(label)) rungs = rungs.filter((r) => r.endsWith(' (local)'));
   const [mode, keys] = [name.split(' | ')[0], name.split(' | ')[1].replace('keys: ', '')];
   // (b) A selected DeepSeek Flash can run the pre-pass (cloud, last). Pro cannot read images.
   if (label === 'deepseek-v4-flash' && KEY_SETS[keys].includes('deepseek') && mode === 'vision_first') rungs.push('deepseek=deepseek-v4-flash');
   // (c) A selected cURL provider that reads images: a local one in both modes, a hosted one only where cloud is allowed.
   if (label === 'curl local, reads images') rungs.push('curl= (local)');
   if (label === 'curl hosted, reads images' && mode === 'vision_first') rungs.push('curl=');
-  // (f) Evin's record rule, the Ollama half (phase 5c-1): the after-the-answer
-  //     record falls back to the selected Ollama's vision model — after the
-  //     cloud rungs, or alone in "keep on this device" mode. Never the pre-pass.
+  // (f) Evin's record rule, the Ollama half (phase 5c-1): the selected Ollama's
+  //     vision model makes the after-the-answer record. Never the pre-pass.
   if (purpose === 'record' && label === 'ollama selected') rungs.push('ollama=llava:7b (local)');
   // (d) Defect 9: the OpenAI rung said `gpt-4o` while the request went to the
   //     SELECTED OpenAI model. It now names, and sends to, the fixed vision model.
@@ -178,12 +177,10 @@ test('the pre-pass tries what it tried before, except where a named rule says ot
   }
 });
 
-test('the after-the-answer record tries what it tried before 5b: a local selection does not keep it off the cloud', () => {
-  // (e) Evin, 2026-10-01: the text record made AFTER a screenshot answer (so a
-  //     later turn can quote the screen) goes to a cloud provider when one is
-  //     available, unless "Keep screenshots on this device" is on. Only the
-  //     pre-pass, which runs before the answer, stays off the cloud for a
-  //     local selection.
+test('the after-the-answer record tries what it tried before 5b, except that a local selection keeps it off the cloud', () => {
+  // (e) The text record made AFTER a screenshot answer (so a later turn can
+  //     quote the screen) goes to a cloud provider only when a cloud model is
+  //     selected and "Keep screenshots on this device" is off.
   const before = JSON.parse(fs.readFileSync(FIXTURE, 'utf8')).rungs;
   for (const [name, was] of Object.entries(before)) {
     const [mode, keys, label] = [name.split(' | ')[0], name.split(' | ')[1].replace('keys: ', ''), name.split(' | ')[2]];
@@ -192,12 +189,13 @@ test('the after-the-answer record tries what it tried before 5b: a local selecti
     assert.deepEqual(now, expected(name, was, 'record'), `record: ${name}\n  was: ${was.join(' > ') || '(nothing)'}\n  now: ${now.join(' > ') || '(nothing)'}`);
   }
 });
-test('the record, with Ollama selected and a cloud key saved: the cloud makes it first; in "keep on this device" mode only Ollama may', () => {
+test('the record, with Ollama selected and a cloud key saved: only Ollama may make it', () => {
   const ids = (list) => list.map((r) => r.split('=')[0]);
   const noVisionModel = { getOllamaRecordTarget: () => null };
-  assert.deepEqual(ids(eligible('gemini', 'ollama selected', 'vision_first', undefined, 'record')), ['gemini_flash_lite', 'gemini_flash', 'gemini_pro', 'ollama']);
-  assert.deepEqual(ids(eligible('gemini', 'ollama selected', 'private_vision', undefined, 'record')), ['ollama'], 'phase 5c-1: the local model writes it');
-  assert.deepEqual(eligible('gemini', 'ollama selected', 'private_vision', noVisionModel, 'record'), [], 'no installed model reads images: nothing may');
+  for (const mode of MODES) {
+    assert.deepEqual(ids(eligible('gemini', 'ollama selected', mode, undefined, 'record')), ['ollama'], mode);
+    assert.deepEqual(eligible('gemini', 'ollama selected', mode, noVisionModel, 'record'), [], `${mode}, no installed model reads images: nothing may`);
+  }
   assert.deepEqual(eligible('gemini', 'ollama selected', 'vision_first', undefined, 'prepass'), [], 'the pre-pass still stays off the cloud');
   assert.deepEqual(eligible('gemini', 'ollama selected', 'vision_first'), [], 'and no purpose given means the pre-pass rule');
 });
@@ -498,10 +496,10 @@ test('the service tells the registry which call is the record: only `transcribe`
 describe('the Ollama record rung', () => {
   const ids = (list) => list.map((r) => r.split('=')[0]);
   const remote = { getOllamaRecordTarget: () => ({ model: 'llava:7b', url: 'http://ollama.example.com:11434' }) };
-  test('the record: after the cloud rungs; alone in "keep on this device" mode', () => {
-    assert.deepEqual(ids(eligible('gemini', 'ollama selected', 'vision_first', undefined, 'record')), ['gemini_flash_lite', 'gemini_flash', 'gemini_pro', 'ollama']);
-    assert.deepEqual(eligible('gemini', 'ollama selected', 'private_vision', undefined, 'record'), ['ollama=llava:7b (local)']);
-    assert.deepEqual(eligible('none', 'ollama selected', 'vision_first', undefined, 'record'), ['ollama=llava:7b (local)'], 'no cloud provider: Ollama makes the record');
+  test('the record: alone, with a cloud key saved or without', () => {
+    for (const keySet of ['gemini', 'none']) for (const mode of MODES) {
+      assert.deepEqual(eligible(keySet, 'ollama selected', mode, undefined, 'record'), ['ollama=llava:7b (local)'], `${mode} / ${keySet}`);
+    }
   });
   test('the PRE-PASS never reaches Ollama, in any mode', () => {
     for (const keySet of Object.keys(KEY_SETS)) for (const mode of MODES) {

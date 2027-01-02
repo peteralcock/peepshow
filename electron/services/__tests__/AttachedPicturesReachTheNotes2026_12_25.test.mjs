@@ -171,19 +171,16 @@ test('the notes call refuses such a text when a hosted model could get it', asyn
         assert.equal(h.notesStayOnDevice(), true);
         await h.switchToCustom({ ...local, curlCommand: local.curlCommand.replace('http://127.0.0.1:8080', 'https://ai.example.com') });
         assert.equal(h.notesStayOnDevice(), false, 'a hosted endpoint');
-        await h.switchToCustom(local);
-        // Behind a local model Natively, a key or a sign-in still writes the notes (orderNotesRungs).
-        h.setNativelyKey('natively_sk_invented');
-        assert.equal(h.notesStayOnDevice(), false);
         await assert.rejects(h.generateMeetingSummary(marked, 'What was said. '.repeat(20), marked), { name: 'VisionPolicyError' });
         assert.deepEqual(sent.filter((b) => b.includes('SECRET-ROADMAP')), []);
         await h.generateMeetingSummary('Write notes.', 'What was said. '.repeat(20), 'Write notes.');
         assert.equal(sent.length > 0, true, 'anything else is sent as before');
-        for (const client of ['_client', '_groqClient', '_openaiClient', '_claudeClient', '_deepseekClient']) {
+        // Behind a local model no key writes the notes (2027-01-02): it writes them alone.
+        for (const key of ['nativelyKey', '_client', '_groqClient', '_openaiClient', '_claudeClient', '_deepseekClient']) {
             const one = new LLMHelper();
             await one.switchToCustom(local);
-            one[client] = {};
-            assert.equal(one.notesStayOnDevice(), false, client);
+            if (key === 'nativelyKey') one.setNativelyKey('natively_sk_invented'); else one[key] = {};
+            assert.equal(one.notesStayOnDevice(), true, key);
             assert.deepEqual(one.buildTextSpareRungs('What was said.', marked, 0), [], 'no hosted stand-in for a failing local endpoint either');
         }
     } finally { globalThis.fetch = realFetch; }

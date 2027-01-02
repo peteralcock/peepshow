@@ -2395,11 +2395,9 @@ export class CredentialsManager {
             }
 
             // Same promotion for the managed reranker, so a pasted key makes
-            // Natively the active provider for generation, speech, embeddings
-            // and reranking alike. (Embeddings need nothing here — the resolver
-            // already probes Natively FIRST whenever a key exists, and pinning
-            // embeddingMode:'manual' would replace that preference with "Natively
-            // or nothing", deleting the fallback chain.)
+            // Natively the active provider for generation, speech and reranking
+            // alike. (Not for embeddings: search stays on this computer until
+            // the user picks a hosted model in Settings.)
             this.setRerankerProviderIfManaged('natively', 'Natively key stored');
         } else {
             // Key cleared — revert natively-auto-set defaults back to safe fallbacks

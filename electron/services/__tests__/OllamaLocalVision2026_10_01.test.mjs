@@ -332,21 +332,14 @@ describe('the screen record through the service', () => {
     assert.equal(result.providerUsed, 'ollama');
     assert.deepEqual(cloud, [], 'no cloud provider may be asked in this mode');
   });
-  test('a cloud provider is available: it writes the record, and Ollama is not asked', async () => {
-    await boot({ 'qwen2.5:4b': false, 'llava:7b': true });
-    cloudKeys(['gemini']);
-    const real = h.runVisionRequest;
-    h.runVisionRequest = function (id, ...rest) { return id === 'ollama' ? real.call(this, id, ...rest) : Promise.resolve('Cloud transcription of the screen.'); };
-    const result = await understand('transcribe');
-    assert.equal(result.providerUsed, 'gemini_flash_lite');
-    assert.equal(ollama.chats().length, 0);
-  });
-  test('every cloud provider fails: Ollama still writes it', async () => {
+  test('a cloud key is saved too: Ollama writes the record, and no cloud provider is asked', async () => {
     await boot({ 'qwen2.5:4b': false, 'llava:7b': true }, { reply: 'A stack trace.' });
     cloudKeys(['gemini']);
+    const cloud = [];
     const real = h.runVisionRequest;
-    h.runVisionRequest = function (id, ...rest) { return id === 'ollama' ? real.call(this, id, ...rest) : Promise.reject(Object.assign(new Error('503 unavailable'), { status: 503 })); };
+    h.runVisionRequest = function (id, ...rest) { if (id !== 'ollama') { cloud.push(id); return Promise.resolve('CLOUD'); } return real.call(this, id, ...rest); };
     assert.equal((await understand('transcribe')).providerUsed, 'ollama');
+    assert.deepEqual(cloud, []);
   });
   test('the PRE-PASS never asks Ollama: it runs before the answer, inside 6 seconds', async () => {
     await boot({ 'qwen2.5:4b': false, 'llava:7b': true });

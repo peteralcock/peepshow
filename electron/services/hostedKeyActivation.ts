@@ -49,10 +49,10 @@
 // It does not write embeddingMode:'manual'. That would filter the candidate
 // list to exactly one entry and delete the fallback chain — "a regression
 // wearing the feature's clothes", in the words of the Natively-key test that
-// refused to do it for the same reason. Filling in the model and its width is
-// what makes a keyed provider usable: the resolver then builds the candidate,
-// and for Voyage ranks it above the generic chain. The user gets their key
-// used, and still has a chain to fall back to.
+// refused to do it for the same reason. Filling in the model makes a keyed
+// provider ready to be picked in Settings. Until the user does, search stays on
+// this computer: a key alone is no request to send it every stored meeting
+// (needsNoChoice in rag/EmbeddingProviderResolver.ts).
 
 export type HostedRerankKeyProvider = 'openrouter' | 'jina';
 export type HostedEmbeddingKeyProvider = 'openrouter' | 'voyage';

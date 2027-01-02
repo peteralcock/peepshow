@@ -78,11 +78,11 @@ export function buildVisionProviders(
   // endpoint that reads images runs the pre-pass; Ollama gets none and reads
   // the screenshot in the answer itself.
   //
-  // The RECORD is exempt (Evin, 2026-10-01): it goes to a cloud provider when
-  // one is available, so an Ollama user can still ask about an earlier screen,
-  // unless "Keep screenshots on this device" is on.
-  const cloudAllowed = inputs.mode !== 'private_vision'
-    && (inputs.purpose === 'record' || !selectionIsLocal());
+  // The same for the RECORD (2027-01-02). It was exempt and went to any cloud
+  // provider with a key, so each screenshot of a user who had picked a local
+  // model still left this computer. The selected Ollama or local endpoint makes
+  // it when it reads images; else there is none.
+  const cloudAllowed = inputs.mode !== 'private_vision' && !selectionIsLocal();
 
   // Natively reads the screen FIRST only when it is the Active Model
   // (2026-12-09). For a user on their own model it comes after their own API

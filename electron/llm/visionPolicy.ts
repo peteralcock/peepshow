@@ -63,6 +63,12 @@ export const PRIVATE_VISION_NO_LOCAL_MESSAGE =
   + 'local endpoint that reads images, or change '
   + '"Keep screenshots on this device" in Settings > AI Providers > Privacy, then ask again.';
 
+/** A local model is selected and it does not read images. */
+export const NO_LOCAL_MODEL_FOR_SCREENSHOTS =
+  "The selected local model can't read screenshots, and while a local model is selected they are not "
+  + 'sent to a cloud provider. Pick a local model that reads images (for example qwen2.5vl or gemma3), '
+  + 'or select a cloud model for this question.';
+
 export const VISION_ONLY_NO_PROVIDER_MESSAGE =
   'This question includes a screenshot and "Require a vision-capable provider" is on, but no '
   + 'vision-capable provider is available. Rather than answer without looking at the screenshot, '

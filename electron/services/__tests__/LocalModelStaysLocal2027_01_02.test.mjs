@@ -1,0 +1,199 @@
+// A model on this computer is selected, and cloud providers have keys too (2027-01-02).
+//
+// The live answer stayed here, but around it the app still asked a cloud
+// provider: for the meeting's notes and title, for the check whether a question
+// was asked, for a question about a past meeting, for a screenshot the local
+// model cannot read, and for the live answer itself once the local model was
+// slow or failed. The network policy does not stop that: the provider is approved.
+//
+// The compiled AI client with its real libraries and keys for four providers,
+// and a model server on this computer. A name has to be looked up before
+// anything can be sent, so every name asked for is recorded, and none is found.
+//
+// Platform: shared code without a platform branch; one run covers macOS and Windows.
+//
+// Run: npm run build:electron && node --test electron/services/__tests__/LocalModelStaysLocal2027_01_02.test.mjs
+import { test, describe, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import dns from 'node:dns';
+import http from 'node:http';
+import net from 'node:net';
+import { fakeOllama, isolateSingletons, png, CRED_SLOT, LLMHelper } from './fakeOllamaHarness.mjs';
+
+for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) delete process.env[name];
+
+// Each call keeps its own list: a helper that was turned down goes on to the next provider after its test has ended.
+const call = new AsyncLocalStorage();
+const outsideAnyCall = [];
+const lookup = dns.lookup;
+dns.lookup = (host, options, callback) => {
+  if (net.isIP(host)) return lookup(host, options, callback);
+  const { asked, left } = call.getStore() ?? { asked: outsideAnyCall, left() {} };
+  asked.push(host);
+  left(host);
+  process.nextTick(callback ?? options, Object.assign(new Error(`no such name here: ${host}`), { code: 'ENOTFOUND' }));
+};
+
+/** What `ask` answers, or the message it failed with. It ends at once when a name outside this computer is asked for. */
+async function answerOf(ask) {
+  const asked = [];
+  let left;
+  const leaving = new Promise((_, reject) => { left = (host) => reject(new Error(`it asked ${host}`)); });
+  const answered = call.run({ asked, left }, async () => ask()).then((answer) => String(answer), (error) => `failed: ${error.message}`);
+  const answer = await Promise.race([answered, leaving]);
+  assert.deepEqual(asked, [], 'a name outside this computer was asked for');
+  return answer;
+}
+/** The first name outside this computer that `ask` asks for. */
+const firstName = (ask) => new Promise((resolve, reject) => {
+  call.run({ asked: [], left: resolve }, async () => ask()).then(() => reject(new Error('nobody was asked')), () => {});
+});
+const read = async (stream) => { let text = ''; for await (const piece of stream) text += piece; return text; };
+
+/** A server with the OpenAI shape, as LM Studio and llama.cpp have it. */
+function modelServer() {
+  let status = 200;
+  const server = http.createServer((request, response) => {
+    request.resume().on('end', () => {
+      response.writeHead(status, { 'content-type': 'application/json' });
+      response.end(JSON.stringify(status === 200 ? { choices: [{ message: { role: 'assistant', content: HERE } }] } : { error: { message: 'out of memory' } }));
+    });
+  });
+  return {
+    answerWith: (code) => { status = code; },
+    start: () => new Promise((ready) => server.listen(0, '127.0.0.1', () => ready(`http://127.0.0.1:${server.address().port}`))),
+    stop: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }),
+  };
+}
+
+const HERE = 'Answered on this computer.';
+const KEY = 'sk-test-0000000000000000000000000000';
+const withKeys = () => new LLMHelper(KEY, false, undefined, undefined, KEY, KEY, KEY);   // Gemini, Groq, OpenAI, Claude
+const endpoint = (url, body = '{"model":"mine","messages":[{"role":"system","content":"{{SYSTEM_PROMPT}}"},{"role":"user","content":"{{USER_MESSAGE}}"}]}') =>
+  ({ id: 'mine', name: 'My server', curlCommand: `curl ${url}/v1/chat/completions -H "Content-Type: application/json" -d '${body}'`, responsePath: 'choices[0].message.content' });
+
+/** Everything the app asks an AI for, apart from the live answer. */
+const WORK = {
+  'the notes and the title': (ai) => ai.generateMeetingSummary('Write the notes.', 'We spoke about the budget.'),
+  'a call that wants JSON': (ai) => ai.generateContentStructured('Name the speakers of: we spoke about the budget.'),
+  'the check whether a question was asked': (ai) => ai.generateJudgeVerdict('Is this a question: how do you test?'),
+  'a question about a past meeting': (ai) => read(ai.streamChatWithGemini('What about the budget?', undefined, 'We spoke about the budget.')),
+  'a follow-up mail': (ai) => ai.chatWithGemini('Write the mail.', undefined, 'We spoke about the budget.'),
+  'a picture described': async (ai) => (await ai.analyzeImageFiles([png])).text,
+  'dictation': (ai) => ai.chat('we spoke about the budget', undefined, undefined, 'Clean up the dictation.', true, true),
+};
+
+let background = null;
+isolateSingletons();
+beforeEach(() => {
+  background = null;
+  globalThis[CRED_SLOT] = { getDisabledProviders: () => [], anyVisionProviderConfigured: () => true, getFastModel: () => background };
+});
+
+const SELECTIONS = {
+  Ollama: {
+    server: () => fakeOllama({ llama3: false }, { reply: HERE }),
+    select: (ai, url) => ai.switchToOllama('llama3', url),
+  },
+  'a server of their own': {
+    server: modelServer,
+    select: (ai, url) => ai.setModel('mine', [endpoint(url)]),
+  },
+};
+
+for (const [name, { server, select }] of Object.entries(SELECTIONS)) {
+  describe(`${name} is selected`, () => {
+    let local; let ai;
+    const selected = async () => { ai = withKeys(); await select(ai, local.url); return ai; };
+    before(async () => { local = server(); local.url = await local.start(); });
+    after(() => local.stop());
+
+    for (const [what, ask] of Object.entries(WORK)) {
+      test(`${what}: written here`, { timeout: 30_000 }, async () => {
+        const helper = await selected();
+        assert.equal(await answerOf(() => ask(helper)), HERE);
+      });
+    }
+
+    test('the reworded search question is left out, as it is without a fast model', async () => {
+      const helper = await selected();
+      assert.equal(await answerOf(() => helper.generateQueryRewrite('What about the budget?')), '');
+    });
+
+    test('the live answer comes from here, and a direct ask has nobody else to go to', async () => {
+      const helper = await selected();
+      assert.equal(await answerOf(() => read(helper.streamChat('What about the budget?', undefined, undefined, 'Answer.', true, true))), HERE);
+      const rungs = helper.listDirectAssistRungs({ requestId: '1', selection: helper.getDirectAssistSelection(), systemPrompt: 'Answer.', userPrompt: 'What about the budget?', imagePaths: [] });
+      assert.deepEqual(rungs.map((rung) => rung.provider), [helper.getDirectAssistSelection().provider]);
+    });
+
+    test('the notes are known to stay here, and are cut to the size a local model takes', async () => {
+      const helper = await selected();
+      assert.equal(helper.notesStayOnDevice(), true);
+      assert.equal(helper.notesChunkTargetTokens(), undefined);
+    });
+  });
+
+  describe(`${name} is selected, and is not running`, () => {
+    let url;
+    before(async () => { const local = server(); url = await local.start(); await local.stop(); });
+
+    for (const [what, ask] of Object.entries(WORK)) {
+      test(`${what}: not written`, { timeout: 30_000 }, async () => {
+        const ai = withKeys();
+        await select(ai, url);
+        assert.notEqual(await answerOf(() => ask(ai)), HERE);
+      });
+    }
+  });
+}
+
+describe('the selected local model fails or cannot do it', () => {
+  test('a server of their own that answers with an error: the live answer ends there', { timeout: 30_000 }, async () => {
+    const local = modelServer();
+    local.answerWith(500);
+    const ai = withKeys();
+    ai.setModel('mine', [endpoint(await local.start())]);
+    assert.equal(await answerOf(() => read(ai.streamChat('What about the budget?', undefined, undefined, 'Answer.', true, true))), 'Error: Custom Provider returned HTTP 500');
+    await local.stop();
+  });
+
+  const cannot = /local model .*can't read screenshots.*not sent/is;
+  for (const [name, start, select, plainChat] of [
+    ['Ollama with a model that reads only text', () => fakeOllama({ llama3: false }, { reply: HERE }), (ai, url) => ai.switchToOllama('llama3', url), cannot],
+    // The plain chat asks that server about the text alone.
+    ['a server of their own that takes only text', modelServer, (ai, url) => ai.setModel('mine', [endpoint(url, '{"prompt":"{{TEXT}}"}')]), new RegExp(HERE)],
+  ]) {
+    test(`${name}: a screenshot is sent nowhere, and the live answer says so`, { timeout: 30_000 }, async () => {
+      const local = start();
+      const ai = withKeys();
+      await select(ai, await local.start());
+      assert.match(await answerOf(() => read(ai.streamChat('What is on my screen?', [png], undefined, 'Answer.', true, true))), cannot);
+      assert.match(await answerOf(() => ai.chatWithGemini('What is on my screen?', [png])), plainChat);
+      await local.stop();
+    });
+  }
+});
+
+test('nothing was asked outside these calls', () => assert.deepEqual(outsideAnyCall, []));
+
+// Last, because these do ask outside, and go on asking after the test has seen it.
+describe('what the user chose is still asked', () => {
+  after(() => { setTimeout(() => process.exit(process.exitCode ?? 0), 50).unref(); });
+
+  test('a Background Model beside a local model', async () => {
+    const local = fakeOllama({ llama3: false }, { reply: HERE });
+    const ai = withKeys();
+    await ai.switchToOllama('llama3', await local.start());
+    background = 'gpt-5.5';
+    assert.equal(await firstName(() => ai.generateJudgeVerdict('Is this a question: how do you test?')), 'api.openai.com');
+    await local.stop();
+  });
+
+  test('a cloud model that is selected: it writes the notes', async () => {
+    const ai = withKeys();
+    ai.setModel('claude-sonnet-4-6', []);
+    assert.equal(await firstName(() => ai.generateMeetingSummary('Write the notes.', 'We spoke about the budget.')), 'api.anthropic.com');
+  });
+});

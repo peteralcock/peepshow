@@ -23,11 +23,8 @@
  *     they cannot authenticate to, and a failed rerank keeps the existing order,
  *     so there is no symptom to notice.
  *
- * Embeddings are deliberately absent here: EmbeddingProviderResolver already
- * probes Natively FIRST whenever a key exists (see
- * EmbeddingResolverNativelyFirst.test.mjs). Writing embeddingMode:'manual' to
- * "select" it would filter the candidate list to exactly one entry and delete
- * the fallback chain — a regression wearing the feature's clothes.
+ * Embeddings are deliberately absent here: search stays on this computer until
+ * the user picks a hosted model in Settings (SearchStaysHereUntilChosen2027_01_02.test.mjs).
  */
 
 import { test, describe, beforeEach } from 'node:test';

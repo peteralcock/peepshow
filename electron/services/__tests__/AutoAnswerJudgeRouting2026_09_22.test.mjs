@@ -80,7 +80,9 @@ describe('generateJudgeVerdict ladder', () => {
     const last = JUDGE.lastIndexOf('this.generateContentStructured(');
     const claudeRung = JUDGE.indexOf('this.claudeClient.messages.create(');
     assert.ok(claudeRung > 0 && last > claudeRung, 'falls through only after the Claude rung');
-    assert.equal((JUDGE.match(/this\.generateContentStructured\(/g) || []).length, 1);
+    const earlier = (JUDGE.match(/^.*this\.generateContentStructured\(/gm) || []).slice(0, -1);
+    assert.deepEqual(earlier.filter((line) => !line.includes('if (this.selectionStaysOnDevice())')), [],
+      'earlier only with a local model selected, whose judge asks none of the small cloud rungs');
   });
 
   test('a superseded verdict aborts the rung in flight: the signal reaches every provider call', () => {

@@ -89,14 +89,17 @@ describe('LLMHelper.getOAuthRecordReader', () => {
     h.antigravityFallbackModel = () => 'gemini-3-pro';
     assert.deepEqual(h.getOAuthRecordReader(), { family: 'antigravity', model: 'antigravity:gemini-3-pro' }, 'Codex before Antigravity, then Antigravity');
   });
-  test('an Ollama or custom selection still gets the signed-in Codex, as the answer does', () => {
-    // Code review, 2026-10-24: buildVisionChain seats Codex for these selections
-    // whenever local-only is off, and the record's own rule (2026-10-01) is a
-    // cloud provider when one is available, else Ollama.
-    for (const arrange of [(h) => { h.useOllama = true; }, (h) => { h.customProvider = { id: 'c' }; }]) {
+  test('a hosted custom selection still gets the signed-in Codex, a local one gets nobody, as the answer does', () => {
+    // 2027-01-02: with a model on this computer selected, buildVisionChain seats no cloud provider.
+    const at = (origin) => ({ id: 'c', curlCommand: `curl ${origin}/v1/chat/completions` });
+    for (const [arrange, reader] of [
+      [(h) => { h.customProvider = at('https://ai.example.com'); }, { family: 'codex-cli', model: 'gpt-6-luna' }],
+      [(h) => { h.customProvider = at('http://127.0.0.1:8080'); }, null],
+      [(h) => { h.useOllama = true; h.ollamaUrl = 'http://127.0.0.1:11434'; }, null],
+    ]) {
       const h = selectedHelper('gemini-3.8-flash');
       arrange(h);
-      assert.deepEqual(h.getOAuthRecordReader(), { family: 'codex-cli', model: 'gpt-6-luna' });
+      assert.deepEqual(h.getOAuthRecordReader(), reader);
     }
   });
   test('the selection goes first: Antigravity selected with Codex also signed in', () => {
