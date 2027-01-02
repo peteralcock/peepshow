@@ -19,7 +19,7 @@ const { promisify } = require('node:util');
 // The system resolver, before the guard: it knows the approved names and
 // records what it was asked.
 const asked = [];
-const ADDRESSES = { 'approved.test': '127.0.0.1', 'remote.approved.test': '192.0.2.10', 'proxy.corp.test': '127.0.0.1', localhost: '127.0.0.1' };
+const ADDRESSES = { 'approved.test': '127.0.0.1', 'speech.test': '127.0.0.1', 'remote.approved.test': '192.0.2.10', 'proxy.corp.test': '127.0.0.1', localhost: '127.0.0.1' };
 const PROXY_VARIABLES = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy'];
 /** Runs `attempt` with a proxy configured the way a system or a person does it. */
 async function behind(address, attempt) {
@@ -66,6 +66,7 @@ net.Socket.prototype.connect = function (...args) {
 
 let port;
 let policy;
+let secure;
 /** What a proxy on this machine was asked for. It passes on what goes to loopback. */
 const proxied = [];
 const proxy = http.createServer((request, response) => { proxied.push(request.url); response.writeHead(502).end(); }).on('connect', (request, socket) => {
@@ -87,11 +88,16 @@ test.before(async () => {
   port = server.address().port;
   proxy.listen(0, '127.0.0.1');
   await once(proxy, 'listening');
+  // The one test certificate that is made without openssl, so on macOS and Windows too.
+  const chain = (await import('../utils/__tests__/fakeAvChain.mjs')).makeFakeAvChain();
+  secure = https.createServer({ key: chain.serverKeyPem, cert: chain.serverPem });
+  secure.listen(0, '127.0.0.1');
+  await once(secure, 'listening');
   for (const name of PROXY_VARIABLES) delete process.env[name];
-  process.env.PEEPSHOW_ALLOWED_ORIGINS = `https://approved.test:${port} https://remote.approved.test`;
+  process.env.PEEPSHOW_ALLOWED_ORIGINS = `https://approved.test:${port} https://remote.approved.test https://speech.test:${secure.address().port}`;
   ({ policy } = require('./installNodePolicy.cjs'));
 });
-test.after(() => { for (const one of [server, proxy]) { one.closeAllConnections(); one.close(); } });
+test.after(() => { for (const one of [server, proxy, secure]) { one.closeAllConnections(); one.close(); } });
 test.beforeEach(() => { asked.length = 0; dialled.length = 0; proxied.length = 0; });
 
 const BLOCKED = 'PEEPSHOW_EGRESS_BLOCKED';
@@ -163,6 +169,20 @@ test('an approved origin is dialled by name, on its own port only', async () => 
   assert.equal(await outcome(net.connect({ host: 'approved.test', port })), 'connected');
   assert.deepEqual(asked, ['approved.test']);
   assert.equal(await outcome(net.connect({ host: 'approved.test', port: port + 1 })), BLOCKED);
+});
+
+test('streaming speech: an approved provider answers a WebSocket over TLS, and no other port of it is dialled', async () => {
+  const { WebSocket, WebSocketServer } = ws();
+  const speech = new WebSocketServer({ server: secure });
+  speech.on('connection', (socket) => socket.on('message', (said) => socket.send(`heard: ${said}`)));
+  const dial = (at) => new WebSocket(`wss://speech.test:${at}/v1/listen`, { rejectUnauthorized: false });
+  const client = dial(secure.address().port);
+  client.once('open', () => client.send('good morning'));
+  const [heard] = await once(client, 'message');
+  client.terminate();
+  speech.close();
+  assert.equal(String(heard), 'heard: good morning');
+  assert.equal(await outcome(withoutThrowing(() => dial(secure.address().port + 1)), 'open'), BLOCKED);
 });
 
 test('a resolver of its own cannot send "localhost" somewhere else', async () => {
