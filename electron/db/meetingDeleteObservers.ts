@@ -17,6 +17,9 @@ export type MeetingDeleteTarget = { ids: string[] } | 'all';
 /** For what is kept beside the database: all of it, or that of the meetings this names. */
 export type GoneMeetings = 'all' | ((meetingId: string) => boolean);
 
+/** app_state: no copy is left of a meeting that an earlier version deleted (services/meeting/meetingCopies). */
+export const OLD_COPIES_GONE_KEY = 'copies_of_lost_meetings_gone_v1';
+
 export interface MeetingDeleteHandle {
     commit(): void;
     abort(): void;

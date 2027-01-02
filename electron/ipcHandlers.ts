@@ -9879,6 +9879,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     });
     if (retention === 'never') {
       await appState.getRAGManager()?.forgetUnsavedMeeting().catch((e: any) => console.warn('[IPC] The running meeting could not be taken out of the search index:', e?.message));
+    } else if (appState.getIsMeetingActive()) {
+      appState.getRAGManager()?.resumeLiveIndexing('live-meeting-current');
     }
     return { success: true };
   });

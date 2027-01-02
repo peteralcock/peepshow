@@ -326,12 +326,15 @@ export class WritingStyleService {
         }
     }
 
-    private write(data: StyleFile): void {
+    /** False when the file could not be written and is as it was. */
+    private write(data: StyleFile): boolean {
         this.cache = data;
         try {
             writeFileAtomicSync(this.file, JSON.stringify(data), { mode: 0o600 });
+            return true;
         } catch (e: any) {
             console.warn('[WritingStyle] Could not save:', e?.code || 'write failed');
+            return false;
         }
     }
 
@@ -376,11 +379,11 @@ export class WritingStyleService {
         this.write({ ...d, samples: d.samples.filter((s) => s.id !== id) });
     }
 
-    /** The follow-ups of deleted meetings go, and the style that may have been read out of them. */
-    forgetFollowUps(gone: GoneMeetings): void {
+    /** The follow-ups of deleted meetings go, and the style that may have been read out of them. False when the file still has them. */
+    forgetFollowUps(gone: GoneMeetings): boolean {
         const d = this.load();
         const samples = d.samples.filter((s) => s.source !== 'followup' || (gone !== 'all' && !(s.key && gone(s.key))));
-        if (samples.length < d.samples.length) this.write({ version: 1, samples });
+        return samples.length === d.samples.length || this.write({ version: 1, samples });
     }
 
     /**

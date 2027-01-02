@@ -70,7 +70,7 @@ before(() => quiet(async () => {
     m, m.exports, (id) => (id === 'electron' ? electron : real(id)), path.join(ROOT, 'dist-electron/electron'), path.join(ROOT, 'dist-electron/electron/main.js'),
   );
   app = m.exports;
-  app.letCopiesGoWithTheirMeeting();
+  app.letCopiesGoWithTheirMeeting(db);
 }));
 after(() => quiet(() => { app.DatabaseManager.getInstance().close(); fs.rmSync(userData, { recursive: true, force: true }); setTimeout(() => process.exit(process.exitCode ?? 0), 50).unref(); }));
 
@@ -193,7 +193,7 @@ describe('the copies of notes from before a clean-up', () => {
     const main = fs.readFileSync(path.join(ROOT, 'electron/main.ts'), 'utf8');
     assert.match(main, /backup: \(rows.*\) => writeNotesBackup\(.*'backups'\), 'placeholder-notes', rows\)/);
     assert.match(main, /backup: \(rows.*\) => writeNotesBackup\(.*'backups'\), 'calendar-first-name', rows\)/);
-    assert.match(main, /\n    letCopiesGoWithTheirMeeting\(\);/);
+    assert.match(main, /\n    letCopiesGoWithTheirMeeting\(\(\) => DatabaseManager\.getInstance\(\)\);/);
     assert.match(main, /setTimeout\(\(\) => forgetCopiesOfLostMeetings\(DatabaseManager\.getInstance\(\)\), [\d_]+\);/);
   });
 });
@@ -229,6 +229,21 @@ describe('the follow-up emails that were learned from', () => {
     assert.deepEqual(MODES.map(words), [['SPARROW'], ['SPARROW']]);
   }));
 
+  test('one whose file another program holds goes at the next start', () => quiet(() => {
+    saved('m-1', 'HERON');
+    saved('m-2', 'STORK');
+    const { renameSync } = fs;
+    fs.renameSync = (from, to) => {
+      if (path.basename(to).startsWith('writing_style')) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+      return renameSync(from, to);
+    };
+    try { db().deleteMeeting('m-1'); } finally { fs.renameSync = renameSync; }
+    assert.deepEqual(filesOf('HERON'), FILES);
+    app.forgetCopiesOfLostMeetings(db());
+    assert.deepEqual(filesOf('HERON'), []);
+    assert.deepEqual(MODES.map(words), [['SPARROW', 'STORK'], ['SPARROW', 'STORK']]);
+  }));
+
   test('a style that is being read out of one while it goes is not kept', () => quiet(async () => {
     saved('m-1', 'HERON');
     await style('mode-a').derive(async () => { db().deleteMeeting('m-1'); return { phrases: ['the HERON takeover'], formality: 'neutral' }; });
@@ -239,14 +254,18 @@ describe('the follow-up emails that were learned from', () => {
 describe('copies of meetings that an earlier version deleted', () => {
   const dir = path.join(userData, 'backups');
   const note = (id) => ({ id, summaryJson: '{}' });
-  const left = () => fs.readdirSync(dir).flatMap((file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))).map((row) => row.id);
+  const left = () => (fs.existsSync(dir) ? fs.readdirSync(dir) : []).flatMap((file) => JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'))).map((row) => row.id);
   const start = () => quiet(() => app.forgetCopiesOfLostMeetings(db()));
+  /** What every first start of the launcher adds. */
+  const openLauncher = () => db().seedDemoMeeting();
+  const byEarlierVersion = () => { db().clearAllData(); db().deleteAppState('copies_of_lost_meetings_gone_v1'); openLauncher(); };
+  beforeEach(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   test('go once, at a start with meetings in the database: an empty one may have taken the place of a damaged one', () => quiet(() => {
-    db().clearAllData();
+    byEarlierVersion();
     app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1'), note('m-2')]);
     start();
-    assert.deepEqual(left(), ['m-1', 'm-2']);
+    assert.deepEqual(left(), ['m-1', 'm-2'], 'the demo meeting does not count');
     saved('m-2', 'STORK');
     assert.equal(app.getWritingStyleService('mode-a').recordFollowUp('We hold the HERON price until the board has met on the ninth.', 'a draft', 'm-1'), true);
     start();
@@ -257,6 +276,124 @@ describe('copies of meetings that an earlier version deleted', () => {
     start();
     assert.deepEqual(left(), ['m-1'], 'later starts leave them alone');
   }));
+
+  test('a start of the app does not take a database that an earlier version began for one of its own', () => quiet(() => {
+    byEarlierVersion();
+    saved('m-2', 'STORK');
+    app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1'), note('m-2')]);
+    readable('closes it');
+    start();
+    assert.deepEqual(left(), ['m-2']);
+  }));
+
+  test('a database that this version began has none of them: what is there is all that is left of a lost one', () => quiet(() => {
+    readable('closes it');
+    const lost = fs.mkdtempSync(path.join(userData, 'lost-'));
+    for (const name of fs.readdirSync(userData).filter((file) => file.startsWith('natively.db'))) fs.renameSync(path.join(userData, name), path.join(lost, name));
+    app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1')]);
+    openLauncher();
+    start();
+    saved('m-9', 'STORK');
+    start();
+    assert.deepEqual(left(), ['m-1']);
+  }));
+
+  describe('a copy that another program holds, as a virus scanner does', () => {
+    /** The next `times` changes of a copy, or these other calls for it, fail as on a held file. */
+    const held = async (times, run, calls = ['writeFileSync', 'rmSync']) => {
+      const real = Object.fromEntries(calls.map((name) => [name, fs[name]]));
+      for (const name of calls) {
+        fs[name] = (file, ...rest) => {
+          if (String(file).startsWith(dir) && times-- > 0) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+          return real[name](file, ...rest);
+        };
+      }
+      try { return await run(); } finally { Object.assign(fs, real); }
+    };
+
+    test('for a moment: it is waited for', () => quiet(async () => {
+      saved('m-1', 'HERON');
+      saved('m-2', 'STORK');
+      app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1'), note('m-2')]);
+      await held(2, () => db().deleteMeeting('m-1'));
+      assert.deepEqual(left(), ['m-2']);
+      await held(2, () => db().deleteMeeting('m-2'));
+      assert.deepEqual(left(), []);
+    }));
+
+    test('for longer: the next start takes the deleted meeting out', () => quiet(async () => {
+      saved('m-1', 'HERON');
+      saved('m-2', 'STORK');
+      app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1'), note('m-2')]);
+      await held(Infinity, () => db().deleteMeeting('m-1'));
+      assert.deepEqual(left(), ['m-1', 'm-2']);
+      await held(Infinity, start);
+      assert.deepEqual(left(), ['m-1', 'm-2']);
+      start();
+      assert.deepEqual(left(), ['m-2']);
+    }));
+
+    test('for longer, while a second meeting is deleted: the next start takes both out', () => quiet(async () => {
+      for (const [id, word] of [['m-1', 'HERON'], ['m-2', 'STORK'], ['m-3', 'WREN']]) saved(id, word);
+      app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1'), note('m-2'), note('m-3')]);
+      await held(Infinity, () => { db().deleteMeeting('m-1'); db().deleteMeeting('m-2'); });
+      start();
+      assert.deepEqual(left(), ['m-3']);
+    }));
+
+    for (const [how, remove] of [['deleted', () => db().deleteMeeting('m-1')], ['gone with "clear all data"', () => db().clearAllData()]]) {
+      test(`for longer, and the last meeting was ${how}: the same`, () => quiet(async () => {
+        db().clearAllData();
+        openLauncher();
+        saved('m-1', 'HERON');
+        app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1')]);
+        await held(Infinity, remove);
+        assert.deepEqual(left(), ['m-1']);
+        start();
+        assert.deepEqual(left(), []);
+      }));
+    }
+
+    test('for longer, all of them, and a meeting was held since: its copy stays', () => quiet(async () => {
+      saved('m-1', 'HERON');
+      app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1')]);
+      await held(Infinity, () => db().clearAllData());
+      saved('m-2', 'STORK');
+      app.writeNotesBackup(dir, 'calendar-first-name', [note('m-2')]);
+      start();
+      assert.deepEqual(left(), ['m-2']);
+    }));
+
+    test('for longer: only the deleted one goes then, not what is left of a lost database', () => quiet(async () => {
+      assert.equal(db().getAppState('copies_of_lost_meetings_gone_v1'), '1');
+      saved('m-2', 'STORK');
+      saved('m-3', 'WREN');
+      app.writeNotesBackup(dir, 'placeholder-notes', [note('lost'), note('m-2'), note('m-3')]);
+      await held(Infinity, () => db().deleteMeeting('m-2'));
+      start();
+      start();
+      assert.deepEqual(left(), ['lost', 'm-3']);
+    }));
+
+    test('a folder that cannot be listed is tried again at the next start', () => quiet(async () => {
+      byEarlierVersion();
+      saved('m-2', 'STORK');
+      app.writeNotesBackup(dir, 'placeholder-notes', [note('m-1'), note('m-2')]);
+      await held(Infinity, start, ['readdirSync']);
+      assert.deepEqual(left(), ['m-1', 'm-2']);
+      start();
+      assert.deepEqual(left(), ['m-2']);
+    }));
+
+    test('one that is cut short can never be read, and keeps nothing waiting', () => quiet(() => {
+      byEarlierVersion();
+      saved('m-2', 'STORK');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'placeholder-notes-1.json'), '{ "m-1" cut');
+      start();
+      assert.equal(db().getAppState('copies_of_lost_meetings_gone_v1'), '1');
+    }));
+  });
 });
 
 describe('a meeting that is not to be saved', () => {
@@ -283,6 +420,26 @@ describe('a meeting that is not to be saved', () => {
     await said('FLAMINGO');
     assert.equal(count('chunks'), 0);
     assert.equal(count(`meetings WHERE id = '${LIVE}'`), 0);
+  });
+
+  test('has one again for what is said after the setting was changed back', async () => {
+    retention('forever');
+    await quiet(() => rag.startLiveIndexing(LIVE));
+    retention('never');
+    await quiet(() => rag.forgetUnsavedMeeting());
+    retention('forever');
+    await quiet(() => rag.resumeLiveIndexing(LIVE));
+    await said('KINGFISHER');
+    assert.ok(count('chunks') > 0);
+
+    retention('never');
+    const stopping = quiet(() => rag.forgetUnsavedMeeting());
+    retention('forever'); // at once, while the index is still stopping
+    await quiet(() => rag.resumeLiveIndexing(LIVE));
+    await stopping;
+    await said('NIGHTJAR');
+    assert.ok(count('chunks') > 0);
+    await quiet(() => rag.stopLiveIndexing());
   });
 
   test('one that is to be saved has one, until the setting is changed: then that goes, also when the app is quit without a Stop', async () => {

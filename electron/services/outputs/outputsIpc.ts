@@ -101,14 +101,19 @@ export function forgetWritingStyleForMode(modeId: string): void {
     removeModeStyleFile(app.getPath('userData'), modeId);
 }
 
-/** Meetings were deleted: the follow-ups learned from them go, in every mode and in the old file for all modes. */
-export function forgetLearnedFollowUps(gone: GoneMeetings): void {
+/** Meetings were deleted: the follow-ups learned from them go, in every mode and in the old file for all modes. False when a file still has one. */
+export function forgetLearnedFollowUps(gone: GoneMeetings): boolean {
     const dir = app.getPath('userData');
     // Those in use first: they hold what their file holds, and write it.
     const files = modesWithStyleFile(dir).map((modeId) => new WritingStyleService({ dir, modeId }));
+    let all = true;
     for (const svc of [...styles.values(), ...files, new WritingStyleService({ dir })]) {
-        try { svc.forgetFollowUps(gone); } catch (e: any) { console.warn('[WritingStyle] A learned follow-up could not be removed:', e?.code || e?.name); }
+        try { all = svc.forgetFollowUps(gone) && all; } catch (e: any) {
+            all = false;
+            console.warn('[WritingStyle] A learned follow-up could not be removed:', e?.code || e?.name);
+        }
     }
+    return all;
 }
 
 /** The mode a saved meeting ran under, from its notes; its follow-ups use that mode's style. */

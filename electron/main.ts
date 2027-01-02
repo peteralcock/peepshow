@@ -2682,7 +2682,7 @@ export class AppState {
       abort: () => {},
     }));
     // And so are the copies that the app keeps beside the database.
-    letCopiesGoWithTheirMeeting();
+    letCopiesGoWithTheirMeeting(() => DatabaseManager.getInstance());
 
     // Prime the optional Hindsight long-term-memory server health cache (settings/env
     // config; Noop when unconfigured). Fire-and-forget — never blocks startup.

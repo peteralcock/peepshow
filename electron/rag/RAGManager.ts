@@ -599,7 +599,14 @@ export class RAGManager {
         const meetingId = this.liveIndexer.getActiveMeetingId();
         if (!meetingId || this.isMeetingKept()) return;
         await this.liveIndexer.stop({ flush: false });
-        this.deleteMeetingData(meetingId);
+        // Switched off again while the index was stopping: a new start takes the old lines out too.
+        if (this._meetingLive && this.isMeetingKept()) this.startLiveIndexing(meetingId);
+        else this.deleteMeetingData(meetingId);
+    }
+
+    /** It was switched off again while a meeting runs: what is said from here on is indexed. */
+    resumeLiveIndexing(meetingId: string): void {
+        if (!this.liveIndexer.isRunning()) this.startLiveIndexing(meetingId);
     }
 
     // Process-wide, like _jobGuards: a manager constructed while a meeting is

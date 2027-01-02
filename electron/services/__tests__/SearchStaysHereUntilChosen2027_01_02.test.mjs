@@ -18,7 +18,8 @@ const net = async (url, init) => {
 /** What the search index was told to use, newest last. */
 const told = [];
 const search = stub({ initializeEmbeddings: async (config) => { told.push(config); } });
-const h = loadHandlers({ fetch: net, inside: ['CredentialsManager', 'SettingsManager'], appState: { getRAGManager: () => search } });
+let meetingRuns = false;
+const h = loadHandlers({ fetch: net, inside: ['CredentialsManager', 'SettingsManager'], appState: { getRAGManager: () => search, getIsMeetingActive: () => meetingRuns } });
 h.start();
 const require = createRequire(import.meta.url);
 const { EmbeddingProviderResolver } = require(compiled('rag/EmbeddingProviderResolver.js'));
@@ -124,13 +125,18 @@ describe('the switch "Cloud embeddings"', () => {
   });
 });
 
-test('"Do not save meetings", switched on during a meeting, takes what was said out of the index at once', async () => {
+test('"Do not save meetings", switched on during a meeting, takes what was said out of the index at once, and off again starts it again', async () => {
   const asked = [];
   search.forgetUnsavedMeeting = async () => { asked.push(settings.get('meetingRetention')); };
+  search.resumeLiveIndexing = () => { asked.push(`${settings.get('meetingRetention')}: index again`); };
+  const choose = async (...choices) => { for (const choice of choices) assert.deepEqual(await quiet(() => invoke('set-meeting-retention', choice)), { success: true }); };
   try {
-    for (const choice of ['never', 'forever']) assert.deepEqual(await quiet(() => invoke('set-meeting-retention', choice)), { success: true });
-    assert.deepEqual(asked, ['never'], 'once that is stored, and not when meetings are to be saved again');
-  } finally { settings.set('meetingRetention', undefined); }
+    await choose('never', 'forever');
+    assert.deepEqual(asked, ['never'], 'once that is stored; there is nothing to index while no meeting runs');
+    meetingRuns = true;
+    await choose('never', 'forever');
+    assert.deepEqual(asked.slice(1), ['never', 'forever: index again']);
+  } finally { meetingRuns = false; settings.set('meetingRetention', undefined); }
 });
 
 describe('a provider whose address is not approved', () => {

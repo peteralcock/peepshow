@@ -11,7 +11,7 @@ import { encodeSavedOrigin, decodeSavedOrigin } from '../intelligence/savedTrans
 import { parseVecTableName, readPendingVecRebuilds, writePendingVecRebuilds, type PendingVecRebuild } from './vecRebuildPending';
 import { prepareVecRowWriter } from './vecRowWrite';
 import { ensureOrganiseSchema, ORGANISE_TABLES } from './organiseSchema';
-import { runObservedMeetingDelete } from './meetingDeleteObservers';
+import { OLD_COPIES_GONE_KEY, runObservedMeetingDelete } from './meetingDeleteObservers';
 import { openMeetingDatabase } from './openDatabase';
 import { isWrittenWithoutSpaces } from '../utils/spokenWords';
 import type { ActionItem, DecisionItem, FollowUpDraft, MeetingSummaryGenerationMeta, MeetingSummaryModeMeta, MeetingSummarySectionV3, NoteBlock, PersonMention, QuestionItem, RiskItem, SourceQualityMeta, SpeakerLabelMap, SummaryStatus, TimelineItem } from '../services/meeting/types';
@@ -468,10 +468,14 @@ export class DatabaseManager {
                 console.warn('[DatabaseManager] Vector search will fall back to JS cosine similarity');
             }
 
+            const isNew = !this.db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get();
             this.runMigrations();
             this.ensureStartIndexes();
             this.repairVecTables();
             this.scheduleVecRebuilds();
+            // No earlier version deleted a meeting from it. Copies that are already there
+            // are all that is left of a database that was lost.
+            if (isNew) this.setAppState(OLD_COPIES_GONE_KEY, '1');
             // After the migrations (it alters `meetings`); not version-gated.
             this.ensureLiveMeetingSchema();
             this.dropLeftoverLiveIndex();
