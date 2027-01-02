@@ -40,6 +40,9 @@ const PACKED_FILES = [
   'dist-electron/electron/audio/fallback/captureWindowPreload.js',
   // A thread that needs pdfjs-dist, pdf-parse and mammoth, which are not unpacked.
   'dist-electron/electron/services/documentTextThread.js',
+  // The outbound policy: loaded into every thread, and where every utility process starts.
+  'dist-electron/electron/security/installNodePolicy.js',
+  'dist-electron/electron/security/utilityGuard.js',
 ];
 
 /** main.js compiled ahead of time, for the package's own system and CPU; a build may have none (scripts/build-electron.js). */

@@ -25,12 +25,30 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const {
   proxyUrlFromChromiumList,
   workerEnvForProxy,
+  electronResolver,
   refreshSystemProxy,
   getCachedSystemProxy,
   __resetSystemProxyForTests,
 } = await import(pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/utils/systemProxy.js')).href);
 
 beforeEach(() => __resetSystemProxyForTests());
+
+test('the system is asked through a session of its own: Chromium itself is told to use no proxy', async () => {
+  // electron/security/installOutboundPolicy.cjs: the app's sessions always answer DIRECT.
+  const modes = {};
+  const electron = {
+    session: {
+      defaultSession: { resolveProxy: async () => 'DIRECT' },
+      fromPartition: (name) => ({
+        setProxy: async ({ mode }) => { modes[name] = mode; },
+        resolveProxy: async () => (modes[name] === 'system' ? 'PROXY 10.0.0.1:3128' : 'DIRECT'),
+      }),
+    },
+  };
+  assert.equal(await refreshSystemProxy(electronResolver(electron)), 'http://10.0.0.1:3128');
+  assert.deepEqual(Object.keys(modes).filter((name) => name.startsWith('persist:')), [], 'it keeps nothing on disk');
+  assert.equal(electronResolver('/path/to/electron'), null, 'outside Electron there is nothing to ask');
+});
 
 test('Chromium\'s proxy list is read the way Chromium would use it', () => {
   assert.equal(proxyUrlFromChromiumList('DIRECT'), null);

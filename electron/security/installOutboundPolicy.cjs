@@ -1,20 +1,44 @@
 'use strict';
 // This side effect loads before main.js/SDKs, including cached main bundles.
-const { createOutboundPolicy, isBlockedHost, guardNodeRequests, guardedFetch, allowChromiumUrl } = require('./outboundPolicy.cjs');
-const marker = Symbol.for('peepshow.outboundPolicy.v1');
+const fs = require('node:fs');
+const path = require('node:path');
+const { parseEnv } = require('node:util');
+const electron = require('electron');
+const { isBlockedHost, allowChromiumUrl, chromiumResolverRules } = require('./outboundPolicy.cjs');
+const marker = Symbol.for('peepshow.outboundPolicy.electron.v1');
 if (!globalThis[marker]) {
-  const policy = createOutboundPolicy(process.env.PEEPSHOW_ALLOWED_ORIGINS);
-  const http = require('node:http');
-  const https = require('node:https');
-  guardNodeRequests(policy, http, https);
-  require('node:module').syncBuiltinESMExports();
-  if (typeof globalThis.fetch === 'function') globalThis.fetch = guardedFetch(policy, globalThis.fetch);
-  const electron = require('electron');
+  Object.defineProperty(globalThis, marker, { value: true });
+  // Run from source, the approvals may stand in .env with the API keys.
+  // main.ts loads that file, but only after the policy has been made.
+  if (!electron.app.isPackaged && process.env.PEEPSHOW_ALLOWED_ORIGINS === undefined) {
+    try {
+      const { PEEPSHOW_ALLOWED_ORIGINS } = parseEnv(fs.readFileSync(path.resolve('.env'), 'utf8'));
+      if (PEEPSHOW_ALLOWED_ORIGINS) process.env.PEEPSHOW_ALLOWED_ORIGINS = PEEPSHOW_ALLOWED_ORIGINS;
+    } catch { /* no .env */ }
+  }
+  const { policy, securityFile } = require('./installNodePolicy.cjs');
+  for (const problem of policy.problems) console.warn('[Privacy] ' + problem);
+
+  // Utility processes: extensions and the local models.
+  const { utilityProcess } = electron;
+  const { fork } = utilityProcess;
+  const guard = securityFile('utilityGuard.js');
+  utilityProcess.fork = function (script, args, options) {
+    const given = Array.isArray(args) ? args : [];
+    return Reflect.apply(fork, utilityProcess, [guard, [path.resolve(script), ...given], Array.isArray(args) ? options : args ?? options]);
+  };
+
+  // Chromium: every name it may resolve, then every request it makes, and no
+  // WebRTC traffic that goes around both. No proxy either: Chromium hands one
+  // the names that it may not resolve itself.
+  electron.app.commandLine.appendSwitch('host-resolver-rules', chromiumResolverRules(policy));
+  electron.app.commandLine.appendSwitch('no-proxy-server');
+  electron.app.on('web-contents-created', (_event, contents) => contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
   const installed = new WeakSet();
   function protectSession(session) {
     if (!session || installed.has(session)) return;
     session.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: !allowChromiumUrl(policy, details.url) });
+      callback({ cancel: !allowChromiumUrl(policy, details.url, electron.app.getAppPath()) });
     });
     installed.add(session);
   }
@@ -23,15 +47,12 @@ if (!globalThis[marker]) {
   const protectDefault = () => protectSession(electron.session.defaultSession);
   if (electron.app.isReady()) protectDefault();
   else electron.app.once('ready', protectDefault);
+
   // Do not open upstream or tracking URLs in the user's external browser.
   // Other explicit links and OS mailto handlers retain their original behavior.
   const openExternal = electron.shell.openExternal;
   electron.shell.openExternal = async function (target, ...args) {
-    try {
-      const url = new URL(target);
-      if (isBlockedHost(url)) throw new Error('Blocked upstream link');
-    } catch { throw new Error('Peepshow refused an upstream or invalid external URL'); }
+    if (isBlockedHost(new URL(target))) throw policy.refusal(target);
     return Reflect.apply(openExternal, this, [target, ...args]);
   };
-  Object.defineProperty(globalThis, marker, { value: true });
 }

@@ -48,6 +48,10 @@ if (fs.existsSync(premiumDir)) {
   entryPoints.push(...findTs(premiumDir).map(f => path.relative(rootDir, f)));
 }
 
+// The outbound policy, opened by path: into every worker thread, and as the
+// start of every utility process (electron/security/installNodePolicy.cjs).
+entryPoints.push('electron/security/installNodePolicy.cjs', 'electron/security/utilityGuard.cjs');
+
 // premium/ present: the full build. Missing (a plain clone of the public
 // repository): build the open-source core on its own, the same way CORE_SMOKE
 // does, so `npm start` works without access to the private submodule. Such a

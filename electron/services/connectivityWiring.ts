@@ -7,7 +7,7 @@
  * Electron's session.resolveProxy (system proxy on both OSes), and the
  * certificate undo is a Node call.
  */
-import { BrowserWindow, session } from 'electron';
+import { BrowserWindow } from 'electron';
 import { nativelyApiBase } from './nativelyApiBase';
 import { diagnoseConnection } from './connectivityDiagnosis';
 import { createRealProbes } from './connectivityProbes';
@@ -18,6 +18,7 @@ import { connectivityState } from './connectivityState';
 import { wrapFetchForApiFailures } from './apiFailureHook';
 import { keepApiConnection, OWN_KEY_ORIGINS } from './keptApiConnection';
 import { describeProbeError } from '../rag/providers/probeError';
+import { electronResolver } from '../utils/systemProxy';
 
 function broadcast(channel: string, payload: unknown): void {
   for (const win of BrowserWindow.getAllWindows()) {
@@ -39,7 +40,7 @@ export function createAppConnectivityWatcher(retry: () => Promise<string>) {
   return createConnectivityWatcher({
     diagnose: (reason: FailureReason) => diagnoseConnection(
       createRealProbes({
-        resolveProxy: (url) => session.defaultSession.resolveProxy(url),
+        resolveProxy: electronResolver() ?? undefined,
         certStats: getSystemCertificateStats,
         // With Usage statistics off the check still runs and the person still sees the result, but it
         // makes no request to anyone but Natively (PRIVACY.md): the control sites are not asked.

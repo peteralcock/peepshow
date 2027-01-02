@@ -7,7 +7,8 @@
   },
   "description": "Natively is a meeting notes app that uses AI to generate notes from your meetings.",
   "scripts": {
-    "test:privacy": "node --test electron/security/outboundPolicy.test.cjs",
+    "test:privacy": "node --test \"electron/security/*.test.cjs\"",
+    "test:privacy:electron": "cross-env ELECTRON_RUN_AS_NODE=1 electron --test \"electron/security/*.test.cjs\" && electron tests/privacy/egress.check.mjs",
     "clean": "rimraf dist dist-electron",
     "dev": "vite",
     "build": "npm run clean && node node_modules/typescript7/lib/tsc.js -p tsconfig.json && vite build",
@@ -159,6 +160,8 @@
       "dist-electron/electron/audio/fallback/capture.html",
       "dist-electron/electron/audio/fallback/captureWindowPreload.js",
       "dist-electron/electron/services/documentTextThread.js",
+      "dist-electron/electron/security/installNodePolicy.js",
+      "dist-electron/electron/security/utilityGuard.js",
       "dist-electron/electron/main.${platform}-${arch}.v8cache",
       "dist-electron/electron/audio/whisper/whisperWorker.js",
       "dist-electron/electron/llm/routing/routerWorker.js",

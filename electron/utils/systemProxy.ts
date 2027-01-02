@@ -81,15 +81,24 @@ export function getCachedSystemProxy(): string | null {
 
 type ProxyResolver = (url: string) => Promise<string>;
 
-function electronResolver(): ProxyResolver | null {
-    try {
-        const { session } = require('electron');
-        const s = session?.defaultSession;
-        if (!s || typeof s.resolveProxy !== 'function') return null;
-        return (url: string) => s.resolveProxy(url);
-    } catch {
-        return null;
-    }
+/**
+ * Asks through a session that carries no traffic. The app's own sessions
+ * answer DIRECT whatever the system says: Chromium is told to use no proxy
+ * (security/installOutboundPolicy.cjs), because it would hand a proxy the
+ * names it may not resolve itself.
+ */
+export function electronResolver(electron: any = requireElectron()): ProxyResolver | null {
+    const session = electron?.session;
+    if (typeof session?.fromPartition !== 'function') return null;
+    return async (url: string) => {
+        const asking = session.fromPartition('system-proxy');
+        await asking.setProxy({ mode: 'system' });
+        return asking.resolveProxy(url);
+    };
+}
+
+function requireElectron(): unknown {
+    try { return require('electron'); } catch { return null; }
 }
 
 /**
