@@ -82,7 +82,11 @@ export function buildVisionProviders(
   // provider with a key, so each screenshot of a user who had picked a local
   // model still left this computer. The selected Ollama or local endpoint makes
   // it when it reads images; else there is none.
-  const cloudAllowed = inputs.mode !== 'private_vision' && !selectionIsLocal();
+  const local = selectionIsLocal();
+  // Shown to a local model, and a cloud model is selected by now: Stop brings
+  // the Active Model back. Then nobody reads it.
+  if (inputs.localOnly && inputs.mode !== 'private_vision' && !local) return [];
+  const cloudAllowed = inputs.mode !== 'private_vision' && !local;
 
   // Natively reads the screen FIRST only when it is the Active Model
   // (2026-12-09). For a user on their own model it comes after their own API
@@ -702,7 +706,7 @@ function curl(_creds: CredentialsManager, inputs: VisionProviderBuildInputs): Vi
  * cURL endpoint on a loopback or private host (customProviderIsLocal — never
  * "local" by default). No selection known → false: today's behaviour.
  */
-function selectionIsLocal(): boolean {
+export function selectionIsLocal(): boolean {
   const selection = readActiveSelection();
   // No nameable selection: still local when Ollama is the selected provider
   // (it has no model name at startup, or with nothing installed).

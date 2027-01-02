@@ -44,7 +44,8 @@ describe('AIProvidersSettings credential synchronization', () => {
   test('unavailable current default model is not reinserted into the active-model dropdown', () => {
     assert.doesNotMatch(source, /opts\.unshift\(\{\s*id:\s*defaultModel/, 'stale defaultModel should not be re-added to available options');
     assert.match(source, /if\s*\(!defaultModel \|\| opts\.some\(o => o\.id === defaultModel\) \|\| opts\.length === 0\) return/, 'guard should detect unavailable default');
-    assert.match(source, /window\.electronAPI\?\.setDefaultModel\?\.\(next\)/, 'unavailable default should be persisted to a safe option');
+    // `repair` since 2027-01-02: nobody picked this one. LocalChoiceStays2027_01_02 runs it on the page.
+    assert.match(source, /window\.electronAPI\?\.setDefaultModel\?\.\(next, \{ repair: true \}\)/, 'unavailable default should be persisted to a safe option');
   });
 
   test('LiteLLM models are loaded only while configured and cleared on removal', () => {

@@ -4204,9 +4204,27 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
         return { id: defaultModel, name: `${name} (${entry[1]})` };
     };
 
+    /**
+     * The saved default while it is a model on the user's own computer or network that cannot answer: switched off, not
+     * in Ollama, or its server was removed. It stays the default (2027-01-02): what would take its place is a cloud model,
+     * and what was meant to stay here would go there. The picker says what is wrong until the user picks another.
+     * refreshRuntimeDefaultIfUnavailable in ipcHandlers.ts keeps it too; a server somewhere else is replaced there.
+     */
+    const localDefaultMissing = (): { id: string; name: string } | null => {
+        const own = customProviders.find((p) => p.id === defaultModel);
+        if (!own && !defaultModel.startsWith('ollama-')) {
+            // Only a server added on this page has an id of this form.
+            const removed = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(defaultModel);
+            return removed ? { id: defaultModel, name: t('Removed server') } : null;
+        }
+        const name = own?.name ?? defaultModel.slice('ollama-'.length);
+        if (!isProviderEnabled(own ? 'custom' : 'ollama')) return { id: defaultModel, name: `${name} ${t('(switched off)')}` };
+        return own || ollamaModels.includes(name) ? null : { id: defaultModel, name: `${name} ${t('(not available)')}` };
+    };
+
     const buildActiveModelOptions = (): { id: string; name: string }[] => {
         const opts = buildAvailableModelOptions();
-        const saved = defaultStillUnlisted();
+        const saved = defaultStillUnlisted() ?? localDefaultMissing();
         return !saved || opts.some((o) => o.id === saved.id) ? opts : [...opts, saved];
     };
 
@@ -4240,7 +4258,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
     useEffect(() => {
         if (!credentialsLoaded) return;
         if (defaultModel.startsWith('antigravity:') && antigravityStatus.signedIn && antigravityError) return;
-        if (defaultStillUnlisted()) return;
+        if (defaultStillUnlisted() || localDefaultMissing()) return;
         const opts = buildAvailableModelOptions();
         if (!defaultModel || opts.some(o => o.id === defaultModel) || opts.length === 0) return;
         // A Codex model that is no longer offered (the CLI catalogue dropped it,
@@ -4254,7 +4272,7 @@ export const AIProvidersSettings: React.FC<AIProvidersSettingsProps> = ({
                     ?? opts.find(option => option.id.startsWith(`${CODEX_CLI_MODEL.id}:`)))?.id : undefined)
             || opts[0].id;
         setDefaultModel(next);
-        window.electronAPI?.setDefaultModel?.(next).catch(console.error);
+        window.electronAPI?.setDefaultModel?.(next, { repair: true }).catch(console.error);
     }, [credentialsLoaded, defaultModel, hasStoredKey, preferredModels, isCodexReady, codexCliConfig.model, codexModelCatalog, customProviders, ollamaModels, litellmModels, ninerouterModels, opencodeModels, cloudFetchedModels, disabledProviders, cloudEnabledModels, antigravityStatus.signedIn, antigravityModels, antigravityError]);
 
     // Load LiteLLM model IDs only when the proxy is configured. The active-model

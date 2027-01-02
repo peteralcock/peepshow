@@ -81,7 +81,7 @@ describe('generateJudgeVerdict ladder', () => {
     const claudeRung = JUDGE.indexOf('this.claudeClient.messages.create(');
     assert.ok(claudeRung > 0 && last > claudeRung, 'falls through only after the Claude rung');
     const earlier = (JUDGE.match(/^.*this\.generateContentStructured\(/gm) || []).slice(0, -1);
-    assert.deepEqual(earlier.filter((line) => !line.includes('if (this.selectionStaysOnDevice())')), [],
+    assert.deepEqual(earlier.filter((line) => !line.includes('if (this.selectionWorksAlone())')), [],
       'earlier only with a local model selected, whose judge asks none of the small cloud rungs');
   });
 

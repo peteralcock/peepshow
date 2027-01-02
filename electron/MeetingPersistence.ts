@@ -348,6 +348,8 @@ type ProcessMetadata = {
     resumeCarry?: ResumeCarry;
     /** A resumed meeting: the resumed part's own start and time (its lines are named; the saved part's keep their ids). */
     resumePart?: ResumePart;
+    /** A recovered meeting: the local model it was held with (notesModel). */
+    localModel?: string;
 };
 
 /**
@@ -396,6 +398,7 @@ export function recoveryMetadataFor(
     if (noteTemplateById(saved?.noteTemplateId)) metadata.noteTemplateId = saved!.noteTemplateId;
     if (saved?.resumeCarry && typeof saved.resumeCarry === 'object') metadata.resumeCarry = saved.resumeCarry;
     if (isResumePart(saved?.resumePart)) metadata.resumePart = saved!.resumePart;
+    if (typeof saved?.localModel === 'string') metadata.localModel = saved.localModel;
     const mode = saved?.mode && typeof saved.mode.id === 'string' ? saved.mode : null;
     return { metadata: Object.keys(metadata).length > 0 ? metadata : null, mode };
 }
@@ -682,6 +685,7 @@ export class MeetingPersistence {
      * meantime always wins. Never throws.
      */
     private async suggestSpeakerNamesAfterSave(
+        ai: LLMHelper,
         meetingId: string,
         transcript: Array<{ speaker: string; text: string; speakerId?: string }>,
         labels: Record<string, string> | undefined,
@@ -705,7 +709,7 @@ export class MeetingPersistence {
             const { suggestSpeakerNames } = require('./services/meeting/speakerNameSuggestions') as typeof import('./services/meeting/speakerNameSuggestions');
             const result = await suggestSpeakerNames(
                 { lines, targets: ['Speaker 1'], userName, participants, invitees },
-                (system, context) => this.llmHelper.generateMeetingSummary(system, context, system, { timeoutMs: 20_000, purpose: 'extraction' }),
+                (system, context) => ai.generateMeetingSummary(system, context, system, { timeoutMs: 20_000, purpose: 'extraction' }),
                 { othersKnown: others.size > 0 ? others.size : null },
             );
             if (result.suggestions.length === 0) return;
@@ -852,13 +856,28 @@ export class MeetingPersistence {
      * own capable model will write the notes. Each has an env kill-switch
      * (intelligenceFlags.ts).
      */
-    protected notesEfficiencyParams(): Pick<import('./services/meeting/MeetingContextAssembler').AssembleSummaryParams, 'leanExtraction' | 'mergedPolish' | 'chunkTargetTokens'> {
-        const chunkTargetTokens = isIntelligenceFlagEnabled('meetingNotesLargeChunks') ? this.llmHelper.notesChunkTargetTokens() : undefined;
+    protected notesEfficiencyParams(ai: LLMHelper): Pick<import('./services/meeting/MeetingContextAssembler').AssembleSummaryParams, 'leanExtraction' | 'mergedPolish' | 'chunkTargetTokens'> {
+        const chunkTargetTokens = isIntelligenceFlagEnabled('meetingNotesLargeChunks') ? ai.notesChunkTargetTokens() : undefined;
         return {
             leanExtraction: isIntelligenceFlagEnabled('meetingNotesLeanExtraction'),
             mergedPolish: isIntelligenceFlagEnabled('meetingNotesMergedPolish'),
             ...(chunkTargetTokens ? { chunkTargetTokens } : {}),
         };
+    }
+
+    /**
+     * Who writes the notes: the local model that is selected now, and it alone, also when another model is selected
+     * before they are finished. Else the local model the meeting was held with (`heldWith`), and only then the Active Model.
+     */
+    private notesModel(heldWith?: string): { ai: LLMHelper; localModel?: string } {
+        const localModel = this.selectedLocalModel() ?? heldWith;
+        const ai = localModel ? this.llmHelper.withLocalModel(localModel) : this.llmHelper;
+        return localModel ? { ai, localModel } : { ai };
+    }
+
+    private selectedLocalModel(): string | undefined {
+        const id = this.llmHelper?.localSelectionId?.();
+        return typeof id === 'string' ? id : undefined;
     }
 
     /** `afterOrganised` runs once the folder rules have placed the meeting, whether or not they did anything. */
@@ -1221,7 +1240,8 @@ export class MeetingPersistence {
      * (held only in memory by callRoster, so it would be gone after a restart).
      */
     private captureRecoveryMeta(metadata: any, mode: { id: string; name: string; templateType: string } | null, startTime: number, durationMs: number): MeetingRecoveryMeta {
-        const meta: MeetingRecoveryMeta = { startTime, durationMs, mode };
+        const localModel = this.selectedLocalModel();
+        const meta: MeetingRecoveryMeta = { startTime, durationMs, mode, ...(localModel ? { localModel } : {}) };
         if (metadata && typeof metadata === 'object') {
             if (typeof metadata.title === 'string') meta.title = metadata.title;
             if (typeof metadata.calendarEventId === 'string') meta.calendarEventId = metadata.calendarEventId;
@@ -1292,6 +1312,8 @@ export class MeetingPersistence {
         // The claim this pass holds (claimWriter); a newer claim (a Resume) stops it before it saves.
         writer?: number,
     ): Promise<void> {
+        // Before anything is waited for: Stop selects the Active Model again meanwhile.
+        const { ai, localModel } = this.notesModel(metadata?.localModel);
         const superseded = () => writer !== undefined && !this.isWriter(meetingId, writer);
         // Deleted (or all data cleared) while its notes were written (2026-12-24):
         // saveMeeting inserts a row that is gone, so the deleted meeting came back,
@@ -1577,7 +1599,7 @@ export class MeetingPersistence {
         }
         // Read after that wait, which fills the descriptions in; with a resumed meeting's earlier ones.
         const pictures = attachedPictures(resumeCarry?.attachedImages, metadata?.attachedImages);
-        const onDevice = this.llmHelper.notesStayOnDevice?.() === true;
+        const onDevice = ai.notesStayOnDevice?.() === true;
         const notesContextParams = {
             meetingContextBlock: notesInputs?.meetingContextBlock,
             lastTimeBlock: notesInputs?.lastTimeBlock,
@@ -1721,7 +1743,7 @@ export class MeetingPersistence {
                         DatabaseManager.getInstance().updateSummaryStatus(meetingId, 'queued');
                         const shortPrompt = buildShortSessionPrompt(notesContextFromParams(notesContextParams));
                         const raw = sized.text
-                            ? await this.llmHelper.generateMeetingSummary(shortPrompt, sized.text, shortPrompt, { timeoutMs: NOTE_CALL_TIMEOUT_MS })
+                            ? await ai.generateMeetingSummary(shortPrompt, sized.text, shortPrompt, { timeoutMs: NOTE_CALL_TIMEOUT_MS })
                             : '';
                         const notes = parseShortSessionNotes(raw);
                         if (notes) {
@@ -1743,7 +1765,7 @@ export class MeetingPersistence {
                 const db = DatabaseManager.getInstance();
                 stillWriter();
                 db.updateSummaryStatus(meetingId, 'queued');
-                const assembler = new MeetingContextAssembler(this.llmHelper);
+                const assembler = new MeetingContextAssembler(ai);
                 const v3StartedMs = Date.now();
                 const assembled = await assembler.assembleSummary({
                     transcript: llmTranscript,
@@ -1767,7 +1789,7 @@ export class MeetingPersistence {
                     // clicks Generate on the notes (regenerateFollowUpDraft below).
                     // #1 — constrained LLM Summary polish (note-content-only, gated, safe fallback).
                     polishSummary: isIntelligenceFlagEnabled('meetingSummaryLlmPolish'),
-                    ...this.notesEfficiencyParams(),
+                    ...this.notesEfficiencyParams(ai),
                     onStatusUpdate: status => { if (!superseded()) db.updateSummaryStatus(meetingId, status); },
                     ...notesContextParams,
                 });
@@ -1833,7 +1855,7 @@ export class MeetingPersistence {
                 if (modeNoteSections.length > 0) console.log('[MeetingPersistence] Using mode-specific prompt with sections:', modeNoteSections.map(s => s.title));
 
                 const fallbackContext = buildBalancedTranscriptContext(llmTranscript, 16000);
-                const generatedSummary = await this.llmHelper.generateMeetingSummary(summaryPrompt, fallbackContext, groqSummaryPrompt);
+                const generatedSummary = await ai.generateMeetingSummary(summaryPrompt, fallbackContext, groqSummaryPrompt);
 
                 if (generatedSummary) {
                     console.log('[MeetingPersistence] LLM summary response received', { length: generatedSummary.length });
@@ -1995,6 +2017,8 @@ export class MeetingPersistence {
                             summaryModeUsed: modeSnapshot?.templateType || 'general',
                             ...noteTemplateMeta(noteTemplateById(metadata?.noteTemplateId)),
                         },
+                        // And the local model, so that Try again asks no cloud model.
+                        ...(localModel ? { localModel } : {}),
                     };
                 }
                 // Voices on the mic that came back under a new number: the meeting
@@ -2035,7 +2059,7 @@ export class MeetingPersistence {
             // the notes. See services/meeting/speakerNameSuggestions.ts.
             if (postCallSummaryAllowed && isIntelligenceFlagEnabled('speakerLabelsV1')
                 && (process.env.NATIVELY_SPEAKER_NAME_SUGGESTIONS || '').toLowerCase() !== 'off') {
-                void this.suggestSpeakerNamesAfterSave(meetingId, storedTranscript, summaryData?.speakerLabels, callParticipants, calendarEvent);
+                void this.suggestSpeakerNamesAfterSave(ai, meetingId, storedTranscript, summaryData?.speakerLabels, callParticipants, calendarEvent);
             }
 
             // People and folder rules (services/organise). After the speaker
@@ -2520,8 +2544,10 @@ export class MeetingPersistence {
      * so the UI can show progress.
      *
      * Honors providerDataScopes.post_call_summary — if denied, returns false (no cloud call).
+     *
+     * Notes that a local model failed to write are asked from a local model again, unless the user said `activeModel`.
      */
-    public async regenerateSavedMeeting(meetingId: string, opts?: { templateType?: string; modeId?: string; noteTemplateId?: string | null; tone?: 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style'; userNotes?: string; vocabulary?: string[] }): Promise<boolean> {
+    public async regenerateSavedMeeting(meetingId: string, opts?: { templateType?: string; modeId?: string; noteTemplateId?: string | null; tone?: 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style'; activeModel?: boolean; userNotes?: string; vocabulary?: string[] }): Promise<boolean> {
         const db = DatabaseManager.getInstance();
         const details = db.getMeetingDetails(meetingId);
         if (!details || !Array.isArray(details.transcript) || details.transcript.length < 3) return false;
@@ -2674,8 +2700,9 @@ export class MeetingPersistence {
 
         try {
             const startedMs = Date.now();
-            const assembler = new MeetingContextAssembler(this.llmHelper);
-            const onDevice = this.llmHelper.notesStayOnDevice?.() === true;
+            const { ai } = this.notesModel(opts?.activeModel ? undefined : (details.detailedSummary as any)?.localModel);
+            const assembler = new MeetingContextAssembler(ai);
+            const onDevice = ai.notesStayOnDevice?.() === true;
             const assembled = await assembler.assembleSummary({
                 transcript,
                 title: details.title,
@@ -2692,7 +2719,7 @@ export class MeetingPersistence {
                 startedAtMs: startedMs,
                 startedAtIso: new Date(startedMs).toISOString(),
                 polishSummary: isIntelligenceFlagEnabled('meetingSummaryLlmPolish'),
-                ...this.notesEfficiencyParams(),
+                ...this.notesEfficiencyParams(ai),
                 onStatusUpdate: status => { if (!resumedSince()) db.updateSummaryStatus(meetingId, status); },
                 meetingContextBlock: regenInputs?.meetingContextBlock,
                 lastTimeBlock: regenInputs?.lastTimeBlock,

@@ -41,6 +41,8 @@ export interface MeetingRecoveryMeta {
     attachedImages?: import('./meetingResume').AttachedPicture[];
     /** The mode that was active, so the notes use its sections. */
     mode?: { id: string; name: string; templateType: string } | null;
+    /** The model on this computer the meeting was held with (LLMHelper.localSelectionId): no cloud model writes its notes. */
+    localModel?: string;
     /** True start of the meeting and how long it ran (ms). */
     startTime: number;
     durationMs: number;

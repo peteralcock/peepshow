@@ -22,7 +22,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { fakeOllama, isolateSingletons, png, CRED_SLOT, LLMHelper } from './fakeOllamaHarness.mjs';
+import { fakeOllama, isolateSingletons, png, dist, require, CRED_SLOT, LLMHelper } from './fakeOllamaHarness.mjs';
 
 for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) delete process.env[name];
 
@@ -30,8 +30,10 @@ for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'A
 const call = new AsyncLocalStorage();
 const outsideAnyCall = [];
 const lookup = dns.lookup;
+/** Other computers of the user's own. Here they all are this one. */
+const THEIRS = ['ollama.example', 'gpu-box.lan'];
 dns.lookup = (host, options, callback) => {
-  if (net.isIP(host)) return lookup(host, options, callback);
+  if (net.isIP(host) || THEIRS.includes(host)) return lookup(net.isIP(host) ? host : '127.0.0.1', options, callback);
   const { asked, left } = call.getStore() ?? { asked: outsideAnyCall, left() {} };
   asked.push(host);
   left(host);
@@ -57,13 +59,16 @@ const read = async (stream) => { let text = ''; for await (const piece of stream
 /** A server with the OpenAI shape, as LM Studio and llama.cpp have it. */
 function modelServer() {
   let status = 200;
+  const requests = [];
   const server = http.createServer((request, response) => {
+    requests.push(request.url);
     request.resume().on('end', () => {
       response.writeHead(status, { 'content-type': 'application/json' });
       response.end(JSON.stringify(status === 200 ? { choices: [{ message: { role: 'assistant', content: HERE } }] } : { error: { message: 'out of memory' } }));
     });
   });
   return {
+    chats: () => requests,
     answerWith: (code) => { status = code; },
     start: () => new Promise((ready) => server.listen(0, '127.0.0.1', () => ready(`http://127.0.0.1:${server.address().port}`))),
     stop: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }),
@@ -88,10 +93,12 @@ const WORK = {
 };
 
 let background = null;
+let switchedOff = [];
 isolateSingletons();
 beforeEach(() => {
   background = null;
-  globalThis[CRED_SLOT] = { getDisabledProviders: () => [], anyVisionProviderConfigured: () => true, getFastModel: () => background };
+  switchedOff = [];
+  globalThis[CRED_SLOT] = { getDisabledProviders: () => switchedOff, anyVisionProviderConfigured: () => true, getFastModel: () => background };
 });
 
 const SELECTIONS = {
@@ -103,9 +110,18 @@ const SELECTIONS = {
     server: modelServer,
     select: (ai, url) => ai.setModel('mine', [endpoint(url)]),
   },
+  'Ollama on another computer': {
+    server: () => fakeOllama({ llama3: false }, { reply: HERE }),
+    select: (ai, url) => ai.switchToOllama('llama3', url.replace('127.0.0.1', 'ollama.example')),
+    elsewhere: true,
+  },
+  'a server of their own with a name of their network': {
+    server: modelServer,
+    select: (ai, url) => ai.setModel('mine', [endpoint(url.replace('127.0.0.1', 'gpu-box.lan'))]),
+  },
 };
 
-for (const [name, { server, select }] of Object.entries(SELECTIONS)) {
+for (const [name, { server, select, elsewhere = false }] of Object.entries(SELECTIONS)) {
   describe(`${name} is selected`, () => {
     let local; let ai;
     const selected = async () => { ai = withKeys(); await select(ai, local.url); return ai; };
@@ -131,9 +147,9 @@ for (const [name, { server, select }] of Object.entries(SELECTIONS)) {
       assert.deepEqual(rungs.map((rung) => rung.provider), [helper.getDirectAssistSelection().provider]);
     });
 
-    test('the notes are known to stay here, and are cut to the size a local model takes', async () => {
+    test('the app knows whether the notes stay here, and cuts them to the size a local model takes', async () => {
       const helper = await selected();
-      assert.equal(helper.notesStayOnDevice(), true);
+      assert.equal(helper.notesStayOnDevice(), !elsewhere);
       assert.equal(helper.notesChunkTargetTokens(), undefined);
     });
   });
@@ -191,6 +207,18 @@ describe('a ChatGPT model was selected before', () => {
   }
 });
 
+describe('which addresses are this computer or the network of the user', () => {
+  const { customProviderIsLocal } = require(dist('llm/visionCapability.js'));
+  const counts = (host) => customProviderIsLocal({ curlCommand: `curl https://${host}/v1/chat/completions -d "{{TEXT}}"` });
+  for (const host of ['localhost', 'ai.localhost', '127.0.0.1', '[::1]', '10.0.0.5', '172.20.0.5', '192.168.1.20', '169.254.1.1', '[fd00::20]', '[fe80::20]',
+    'gpu-box', 'gpu-box.local', 'gpu-box.lan', 'GPU-BOX.LAN', 'gpu-box.lan.', 'gpu-box.internal', 'ai.home.arpa']) {
+    test(`${host}: yes`, () => assert.equal(counts(host), true));
+  }
+  for (const host of ['api.openai.com', '8.8.8.8', '172.32.0.1', '[2001:db8::1]', '10.example.com', 'fd00.example.com', 'lan.example.com', 'gpu-box.lan.example.com', 'gpu-box.tail1234.ts.net']) {
+    test(`${host}: no`, () => assert.equal(counts(host), false));
+  }
+});
+
 describe('the selected local model fails or cannot do it', () => {
   test('a server of their own that answers with an error: the live answer ends there', { timeout: 30_000 }, async () => {
     const local = modelServer();
@@ -214,6 +242,63 @@ describe('the selected local model fails or cannot do it', () => {
       assert.match(await answerOf(() => read(ai.streamChat('What is on my screen?', [png], undefined, 'Answer.', true, true))), cannot);
       assert.match(await answerOf(() => ai.chatWithGemini('What is on my screen?', [png])), plainChat);
       await local.stop();
+    });
+  }
+});
+
+describe('what the app says when the selected local model did not answer', () => {
+  const question = (ai, pictures) => answerOf(() => read(ai.streamChat('What is on my screen?', pictures, undefined, 'Answer.', true, true)));
+  const picked = async (kind, url) => { const ai = withKeys(); await SELECTIONS[kind].select(ai, url); return ai; };
+  const reader = (options) => fakeOllama({ llama3: true }, { reply: HERE, ...options });
+  const why = (reason) => `The selected local model did not answer: ${reason}`;
+  const down = (name) => why(`${name} could not be reached or returned an error. Check that it is running, then ask again.`);
+
+  for (const [kind, family, name] of [['Ollama', 'ollama', 'Ollama'], ['a server of their own', 'custom', 'My server']]) {
+    test(`${kind}, switched off in Settings: nothing asks it, and the app names the switch`, { timeout: 60_000 }, async () => {
+      const local = kind === 'Ollama' ? reader() : modelServer();
+      const url = await local.start();
+      switchedOff = [family];
+      const off = why(`${name} is switched off in Settings > AI Providers. Switch it on again, or pick another model there.`);
+      assert.equal(await question(await picked(kind, url)), off);
+      assert.equal(await question(await picked(kind, url), [png]), off);
+      for (const [what, ask] of Object.entries(WORK)) {
+        const ai = await picked(kind, url);
+        const answer = await answerOf(() => ask(ai));
+        if (/past meeting|mail/.test(what)) assert.equal(answer.replace(/^failed: /, ''), off, what);
+      }
+      assert.equal(local.chats().length, 0);
+      await local.stop();
+    });
+  }
+
+  test('a screenshot, and Ollama is not running', async () => {
+    const local = reader();
+    const url = await local.start();
+    await local.stop();
+    for (const ask of [(ai) => question(ai, [png]), (ai) => answerOf(() => ai.chatWithGemini('What is on my screen?', [png]))]) {
+      assert.equal((await ask(await picked('Ollama', url))).replace(/^failed: /, ''), down('Ollama'));
+    }
+  });
+
+  test('a screenshot, and Ollama is slow to say what its models can do: a little later it is answered', { timeout: 30_000 }, async () => {
+    const local = reader({ checkMs: 1000 });
+    const ai = await picked('Ollama', await local.start());
+    assert.equal(await question(ai, [png]), why('Ollama did not answer in time. Ask again in a moment.'));
+    await new Promise((later) => setTimeout(later, 1500));
+    assert.equal(await question(ai, [png]), HERE);
+    await local.stop();
+  });
+
+  for (const [kind, start, name, before] of [
+    ['Ollama', reader, 'Ollama', (ai) => ai.refreshOllamaVisionModel()],
+    ['a server of their own', modelServer, 'My server', () => {}],
+  ]) {
+    test(`a screenshot, and ${kind} fails on it`, { timeout: 30_000 }, async () => {
+      const local = start();
+      const ai = await picked(kind, await local.start());
+      await before(ai);
+      await local.stop();
+      assert.equal(await question(ai, [png]), down(name));
     });
   }
 });

@@ -123,6 +123,11 @@ test('the chain order changes only by the selection moving to the front', async 
     let is = now[name];
     let was = wasRaw;
     const label = name.slice(name.indexOf('] ') + 2);
+    // 2027-01-02: a model on this computer is asked alone, whatever keys are saved.
+    if (label === 'ollama llava') {
+      assert.deepEqual(is, ['ollama'], name);
+      continue;
+    }
     // 2026-12-09: Natively reads first only when it is the selection; for any
     // other selection it follows every own cloud rung (and stays ahead of the
     // local ones). Checked here, then left out of the comparison below.
@@ -164,15 +169,11 @@ const chainIds = async (keys, selection, state = {}) => {
 };
 const coolingUntil = (id, until) => new Map([[id, { openUntil: until, consecutiveFails: 3, ttftEma: null }]]);
 
-test('a stale "natively" id behind an Ollama or custom pick: Natively follows the own cloud rungs (2026-12-09)', async () => {
-  for (const pick of [
-    { useOllama: true, ollamaModel: 'llava', ollamaVisionModel: 'llava', currentModelId: 'natively' },
-    { customProvider: { id: 'c1', name: 'Mine', curlCommand: 'curl https://example.com -d \'{"image":"{{IMAGE_BASE64}}"}\'' }, currentModelId: 'natively' },
-  ]) {
-    const ids = await chainIds(VENDORS, ['stale', pick]);
-    const at = ids.indexOf('natively');
-    assert.ok(at > ids.indexOf('openai') && at > ids.indexOf('claude'), ids.join(' > '));
-  }
+test('a stale "natively" id behind a custom pick: Natively follows the own cloud rungs (2026-12-09); behind Ollama it has no rung (2027-01-02)', async () => {
+  const ids = await chainIds(VENDORS, ['stale', { customProvider: { id: 'c1', name: 'Mine', curlCommand: 'curl https://example.com -d \'{"image":"{{IMAGE_BASE64}}"}\'' }, currentModelId: 'natively' }]);
+  const at = ids.indexOf('natively');
+  assert.ok(at > ids.indexOf('openai') && at > ids.indexOf('claude'), ids.join(' > '));
+  assert.deepEqual(await chainIds(VENDORS, ['stale', { useOllama: true, ollamaModel: 'llava', ollamaVisionModel: 'llava', currentModelId: 'natively' }]), ['ollama']);
 });
 
 test('a selected model whose breaker is open does not lead its screenshot turn; it leads again after', async () => {
@@ -269,7 +270,7 @@ test('no key, or the provider switched off: no rung for the selection, and the c
 });
 test('Ollama or a custom provider selected: a leftover cloud model id does not lead', async () => {
   const o = await chainOf(VENDORS, SELECTIONS.find((s) => Array.isArray(s) && s[0] === 'ollama llava'));
-  assert.deepEqual(o.ids.slice(0, 2), ['ollama', 'openai']);
+  assert.deepEqual(o.ids, ['ollama'], 'and it is asked alone (2027-01-02)');
   const c = await chainOf(VENDORS, SELECTIONS.find((s) => Array.isArray(s) && s[0].startsWith('custom')));
   assert.deepEqual(c.ids.slice(0, 2), ['custom', 'openai']);
 });
@@ -362,10 +363,10 @@ test('a new key retries the selection at once: every setter clears its own rungs
     assert.deepEqual([...h.visionHealth.keys()], ['someone_else'], `${setter} must clear ${ids.join(', ')} and nothing else`);
   }
 });
-test('a selected local model leads even while its breaker is open', async () => {
+test('a selected local model is asked even while its breaker is open, and nobody after it', async () => {
   const ollama = SELECTIONS.find((s) => Array.isArray(s) && s[0] === 'ollama llava');
   const ids = await chainIds(VENDORS, ollama, { visionHealth: coolingUntil('ollama', Date.now() + 60_000) });
-  assert.deepEqual(ids.slice(0, 2), ['ollama', 'openai'], 'the cloud follows only if the local model fails');
+  assert.deepEqual(ids, ['ollama'], 'until 2027-01-02 the cloud followed if it failed');
 });
 test('a custom provider: a local one always leads; a hosted one stops leading while cooling, until it is edited', async () => {
   const custom = (curlCommand) => ['custom', { customProvider: { id: 'c1', name: 'Mine', curlCommand }, currentModelId: 'gemini-3.8-flash' }];
@@ -399,10 +400,10 @@ test('any other leading selection is tried twice, not three times', async () => 
   assert.equal((await attemptsOf(['openai', 'gemini'], 'gemini-3.8-flash')).gemini_flash, 2);
   assert.equal((await attemptsOf(VENDORS, 'gpt-5.4')).openai, 2, 'the fixed rung when it IS the selection');
   assert.equal((await attemptsOf(EVERYTHING, 'deepseek-v4-flash')).deepseek, 2);
-  const ollama = SELECTIONS.find((s) => Array.isArray(s) && s[0] === 'ollama llava');
-  assert.equal((await attemptsOf(VENDORS, ollama)).ollama, 2, 'a local selection too: the cloud follows if it fails');
 });
 test('a rung that is the only chance keeps the full attempts', async () => {
+  const ollama = SELECTIONS.find((s) => Array.isArray(s) && s[0] === 'ollama llava');
+  assert.deepEqual(await attemptsOf(VENDORS, ollama), { ollama: undefined }, 'a local model always is (2027-01-02)');
   assert.equal((await attemptsOf(['deepseek'], 'deepseek-v4-flash')).deepseek, undefined, 'alone in the chain');
   const coolingOthers = new Map(['openai', 'claude', 'gemini_flash_lite', 'gemini_flash', 'gemini_pro', 'groq'].map((id) => [id, { openUntil: Date.now() + 60_000, consecutiveFails: 3, ttftEma: null }]));
   assert.equal((await attemptsOf(VENDORS, 'natively', { visionHealth: coolingOthers })).natively, undefined, 'every rung behind it has its breaker open');

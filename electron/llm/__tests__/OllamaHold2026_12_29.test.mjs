@@ -90,7 +90,7 @@ describe('OllamaHold', () => {
 describe('the requests themselves', () => {
   let server, url; const seen = [];
   before(async () => {
-    server = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { const body = JSON.parse(b || '{}'); seen.push(body); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ message: { content: 'ok' }, done: true }) + '\n'); }); });
+    server = http.createServer((req, res) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => { const body = JSON.parse(b || '{}'); if (req.method === 'POST') seen.push(body); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ message: { content: 'ok' }, done: true }) + '\n'); }); });
     await new Promise((r) => server.listen(0, '127.0.0.1', r)); url = `http://127.0.0.1:${server.address().port}`;
   });
   after(() => new Promise((r) => { server.closeAllConnections(); server.close(r); }));

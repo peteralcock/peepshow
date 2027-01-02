@@ -3204,11 +3204,13 @@ const NativelyInterface: React.FC<NativelyInterfaceProps> = ({
     // runtime model twice, clobbering any session-only pick from `handleModelSelect`.
     let cancelled = false;
     if (window.electronAPI?.getDefaultModel) {
-      window.electronAPI
-        .getDefaultModel()
-        .then((result: any) => {
+      Promise.all([window.electronAPI.getDefaultModel(), window.electronAPI.getCurrentLlmConfig?.().catch((): null => null)])
+        .then(([result, running]: any[]) => {
           if (cancelled) return;
-          if (result && result.model) {
+          // This window can be built anew in mid-meeting: a local model picked for the meeting stays.
+          if (running?.localModel) {
+            setCurrentModel(running.localModel);
+          } else if (result && result.model) {
             setCurrentModel(result.model);
             // Also set the runtime model to the default
             window.electronAPI.setModel(result.model).catch(() => {});

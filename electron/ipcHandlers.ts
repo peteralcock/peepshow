@@ -7,6 +7,7 @@ import { prewarmPreparedJpeg } from './services/screen/preparedJpeg';
 import { repairCapReached, endsInsideFence, looksCutOff } from './llm/repairCap';
 import { AntigravityService, initializeAntigravityLifecycle } from './services/AntigravityService';
 import { getVisionCapabilityStore } from './llm/visionCapabilityStore';
+import { isOwnServerId } from './llm/visionCapability';
 import { buildEmbeddingConfig } from './rag/embeddingConfigIdentity';
 import { app, BrowserWindow, clipboard, dialog, desktopCapturer, ipcMain, nativeImage, safeStorage, screen, shell, systemPreferences } from 'electron';
 import { startChatWebSearch } from './services/webSearch/chatWebSearch';
@@ -1014,6 +1015,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
   };
 
+  /**
+   * A local model runs: where the app itself changes the saved default, that one must not take its place (2027-01-02).
+   * The local model may be picked for this meeting alone, with a cloud model as the default, and the meeting went
+   * there without a word. Such a pick ends with the meeting, and the default runs then.
+   */
+  const localModelRuns = (): boolean => appState.processingHelper?.getLLMHelper?.()?.selectionWorksAlone?.() === true;
+
   const syncNativelyModelRuntime = (): void => {
     refreshEmbeddings('Natively credential change');
     try {
@@ -1021,11 +1029,11 @@ export function initializeIpcHandlers(appState: AppState): void {
       const cm = CredentialsManager.getInstance();
       const defaultModel = cm.getDefaultModel();
       const llmHelper = appState.processingHelper?.getLLMHelper?.();
-      if (llmHelper) {
+      if (llmHelper && !localModelRuns()) {
         const providers = [...(cm.getCurlProviders() || []), ...(cm.getCustomProviders() || [])];
         llmHelper.setModel(defaultModel, providers);
       }
-      appState.sendModelChanged(defaultModel);
+      if (!localModelRuns()) appState.sendModelChanged(defaultModel);
       broadcastCredentialsChanged();
     } catch (e: any) {
       console.warn('[IPC] syncNativelyModelRuntime failed:', e?.message);
@@ -1189,6 +1197,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (modelId.startsWith('ninerouter/')) return has(cm.getNinerouterBaseURL());
         if (modelId.startsWith('ollama-')) return true; // live Ollama probe happens at execution time
         if (allProviders.some((p: any) => p?.id === modelId)) return true;
+        if (isOwnServerId(modelId)) return false; // removed
         if (modelId.startsWith('gemini-') || modelId.startsWith('models/')) return has(cm.getGeminiApiKey());
         // Check Groq before the broad OpenAI catch-all so Groq-hosted ids such as
         // openai/gpt-oss-120b are gated by the Groq key, not the OpenAI key.
@@ -1210,6 +1219,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       // runtime ladder couldn't heal it either. A retired id is never
       // available, whatever keys exist — fall through to the repair logic.
       if (!isRetiredId(defaultModel) && modelAvailable(defaultModel)) return null;
+      // A local model stays chosen, also switched off or removed. What the list below puts in its place is a cloud
+      // model, and what was meant to stay here would go there. The app says what is wrong until the user picks another.
+      if (llmHelper.modelWorksAlone?.(defaultModel)) return null;
 
       let litellmFallbackModel: string | null = null;
       // Already stored fully prefixed (`openrouter/<vendor>/<model>`), which is
@@ -1329,6 +1341,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       }
       if (cm.getDefaultModel() !== defaultModel) return null;
       cm.setDefaultModel(next);
+      if (localModelRuns()) return next;
       llmHelper.setModel(next, allProviders);
       // A Pro pack's Pro follows the AI and speech-to-text (packs/packProRule.ts).
       checkProNow();
@@ -9471,6 +9484,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     let service: DirectAssistService;
     let selection: DirectAssistRequestInput['selection'];
     let contextWindowTokens: number | undefined;
+    const askedLocally = localModelRuns();
     try {
       const llmHelper = appState.processingHelper.getLLMHelper();
       const selected = llmHelper.getDirectAssistSelection();
@@ -9728,7 +9742,9 @@ export function initializeIpcHandlers(appState: AppState): void {
             // answer that has already been delivered.
             // If the transcription fails, a short read is kept instead
             // (2026-11-06); the history below reads it (getBackupScreenRead).
-            if (request.imagePaths?.length) {
+            // Asked of a local model, and a cloud model is selected by now
+            // (Stop brings the Active Model back): it is not read.
+            if (request.imagePaths?.length && (!askedLocally || localModelRuns())) {
               void require('./services/screen/screenTranscription')
                 .transcribeScreenForMemory(request.imagePaths, request.currentRequest, { backupDescribe: 'manual_use_screen' });
             }
@@ -10781,6 +10797,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         modelId: llmHelper.getCurrentModelId(),
         displayName: llmHelper.getCurrentModelDisplayName(),
         isOllama: llmHelper.isUsingOllama(),
+        localModel: llmHelper.localSelectionId(),
       };
     } catch (error: any) {
       // console.error("Error getting current LLM config:", error);
@@ -13934,8 +13951,10 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Sync the model into LLMHelper and notify the UI whenever the effective default changed
       const defaultModel = cm.getDefaultModel();
       const providers = [...(cm.getCurlProviders() || []), ...(cm.getCustomProviders() || [])];
-      llmHelper.setModel(defaultModel, providers);
-      appState.sendModelChanged(defaultModel);
+      if (!localModelRuns()) {
+        llmHelper.setModel(defaultModel, providers);
+        appState.sendModelChanged(defaultModel);
+      }
 
       // If setNativelyApiKey auto-promoted the STT provider to 'natively', reconfigure
       // the audio pipeline immediately — without this, the in-memory pipeline still uses
@@ -14037,7 +14056,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               result.error,
             );
             const reverted = cm.revertNativelyAutoDefaults('Natively key refused by server');
-            if (reverted.defaultModel) {
+            if (reverted.defaultModel && !localModelRuns()) {
               const revertedProviders = [
                 ...(cm.getCurlProviders() || []),
                 ...(cm.getCustomProviders() || []),
@@ -15626,6 +15645,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     return { ok: true };
   };
 
+  /** The running helper keeps a copy: an address that the user had changed or removed was asked until the next start. */
+  const runOnSavedServers = (): void => {
+    const { CredentialsManager } = require('./services/CredentialsManager');
+    const cm = CredentialsManager.getInstance();
+    appState.processingHelper.getLLMHelper().setOwnServers?.([...(cm.getCurlProviders() || []), ...(cm.getCustomProviders() || [])]);
+  };
+
   safeHandle('save-custom-provider', async (_, provider: unknown) => {
     try {
       const validation = validateCurlProviderPayload(provider);
@@ -15638,6 +15664,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       const saved = CredentialsManager.getInstance().saveCurlProvider(provider as any);
       const refused = storeRefusal(saved, 'the provider');
       if (refused) return { success: false, error: refused.message };
+      runOnSavedServers();
       await refreshRuntimeDefaultIfUnavailable();
       broadcastCredentialsChanged();
       return { success: true };
@@ -15655,7 +15682,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       const refused = storeRefusal(deleted, 'the provider', 'remove');
       if (refused) return { success: false, error: refused.message };
       CredentialsManager.getInstance().deleteCustomProvider(id);
+      // In this order: the helper still knows where the removed server was, which decides if it is replaced.
       await refreshRuntimeDefaultIfUnavailable();
+      runOnSavedServers();
       broadcastCredentialsChanged();
       return { success: true };
     } catch (error: any) {
@@ -17011,17 +17040,18 @@ export function initializeIpcHandlers(appState: AppState): void {
     // without it (until 2026-12-25).
     meta.attachedImages = [...(Array.isArray(meta.attachedImages) ? meta.attachedImages : []), entry].slice(-12);
     const dropCopy = () => { void fsp.unlink(dest).catch(() => {}); };
+    let unread = false;
     try {
       const { transcribeScreenForMemory, awaitDescriptionWithin, notePendingImageDescription } = require('./services/screen/screenTranscription');
       const { SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS } = require('./services/screen/ScreenUnderstandingService');
       const described: Promise<string> = Promise.resolve()
         .then(() => transcribeScreenForMemory([dest], 'A picture the user attached to their meeting notes: describe what it shows, including any text, in a few sentences.'))
-        .then((text: string) => { if (text?.trim()) entry.description = text.trim(); return text; });
+        .then((text: string) => { if (text?.trim()) entry.description = text.trim(); else unread = true; return text; });
       notePendingImageDescription(entry, described);
       void described.then(dropCopy, dropCopy);
       await awaitDescriptionWithin(described, SCREEN_UNDERSTANDING_TOTAL_BUDGET_MS);
     } catch { dropCopy(); /* listed without a description */ }
-    return { count: meta.attachedImages.length };
+    return { count: meta.attachedImages.length, ...(unread ? { message: 'Only the name of the picture was added: no AI could read it.' } : {}) };
   });
   // The notes window's "Shorten": one line, tightened by the user's model, kept only when it adds nothing.
   safeHandle('live-notes:shorten-line', async (_, line: unknown) => {
@@ -17903,11 +17933,13 @@ export function initializeIpcHandlers(appState: AppState): void {
     return { model: CredentialsManager.getInstance().getFastModel() };
   });
 
-  safeHandle('set-default-model', async (_, modelId: string) => {
+  // `repair`: the user picked nothing, the page found that the saved default is gone.
+  safeHandle('set-default-model', async (_, modelId: string, options?: { repair?: boolean }) => {
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
       asUser(() => cm.setDefaultModel(modelId));
+      if (options?.repair && localModelRuns()) return { success: true };
 
       // Also update the runtime model
       const llmHelper = appState.processingHelper.getLLMHelper();
@@ -18375,7 +18407,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   // Meeting Notes V3 — regenerate the full structured notes for a saved meeting, optionally
   // with a different mode (templateType) and follow-up tone. Runs the map-reduce pipeline on
   // the stored transcript off the UI thread; honors the post_call_summary data scope.
-  safeHandle('regenerate-meeting-summary', async (_, { id, templateType, modeId, noteTemplateId, tone }: { id: string; templateType?: string; modeId?: string; noteTemplateId?: string | null; tone?: 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style' }) => {
+  safeHandle('regenerate-meeting-summary', async (_, { id, templateType, modeId, noteTemplateId, tone, activeModel }: { id: string; templateType?: string; modeId?: string; noteTemplateId?: string | null; tone?: 'professional' | 'warm' | 'concise' | 'friendly' | 'your_style'; activeModel?: boolean }) => {
     if (!id || typeof id !== 'string') return { success: false, error: 'invalid id' };
     if (modeId !== undefined && typeof modeId !== 'string') modeId = undefined;
     if (templateType !== undefined && typeof templateType !== 'string') templateType = undefined;
@@ -18401,7 +18433,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       isProOrTrialActive,
     });
     if (refused) return { success: false, error: refused };
-    const ok = await mgr.regenerateMeetingSummary(id, { templateType, modeId, noteTemplateId, tone });
+    const ok = activeModel === true
+      ? await mgr.regenerateMeetingSummary(id, { activeModel })
+      : await mgr.regenerateMeetingSummary(id, { templateType, modeId, noteTemplateId, tone });
     return { success: ok };
   });
 

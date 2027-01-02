@@ -85,9 +85,9 @@ export interface NotesEnhancedHandle {
 }
 
 /** What a rewrite is asked in: the same notes, a note template, or a mode. */
-type Rewrite = { kind: 'rewrite' } | { kind: 'template'; id: string; name: string } | { kind: 'mode'; id: string; name: string };
+type Rewrite = { kind: 'rewrite'; activeModel?: boolean } | { kind: 'template'; id: string; name: string } | { kind: 'mode'; id: string; name: string };
 
-type Details = { id: string; title?: string; detailedSummary?: any; transcript?: unknown[]; summaryStatus?: string } | null;
+type Details = { id: string; title?: string; detailedSummary?: any; transcript?: unknown[]; summaryStatus?: string; } | null;
 
 export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
     meetingId: string;
@@ -347,8 +347,10 @@ export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
         setRegenerating(true);
         const key = req.kind === 'rewrite' ? '' : req.id;
         try {
-            const res = await window.electronAPI.regenerateMeetingSummary(meetingId,
-                req.kind === 'template' ? { noteTemplateId: req.id } : req.kind === 'mode' ? { modeId: req.id } : {});
+            const res = await window.electronAPI.regenerateMeetingSummary(meetingId, {
+                ...(req.kind === 'template' ? { noteTemplateId: req.id } : req.kind === 'mode' ? { modeId: req.id } : {}),
+                ...(req.kind === 'rewrite' && req.activeModel ? { activeModel: true } : {}),
+            });
             if (res?.success) {
                 pendingSince.current = details?.detailedSummary;
                 setPendingReveal(true);
@@ -549,12 +551,19 @@ export const NotesEnhanced = forwardRef<NotesEnhancedHandle, {
                             {outcome === 'failed' ? 'Your notes couldn’t be written' : 'No notes to write'}
                         </p>
                         <p className="mt-1 text-[13px] leading-[1.5]" style={ink('--np-ink-secondary')}>
-                            {outcome === 'failed' ? 'The transcript is saved, so you can try again.' : 'Not enough was said in this meeting to write notes from.'}
+                            {outcome !== 'failed' ? 'Not enough was said in this meeting to write notes from.'
+                                : details?.detailedSummary?.localModel ? 'You held this meeting with a local model, so only a local model is asked for its notes. Start it, then try again. Your Active Model can write them too. If it is a cloud model, it gets the transcript.'
+                                : 'The transcript is saved, so you can try again.'}
                             {sweepLines.length > 0 ? ' Your own notes are under My notes.' : ''}
                         </p>
                         {outcome === 'failed' && (
                             <button type="button" onClick={() => { void regenerate({ kind: 'rewrite' }); }} className={`${softBtn} mt-3`} style={ink('--np-ink')}>
                                 Try again
+                            </button>
+                        )}
+                        {outcome === 'failed' && details?.detailedSummary?.localModel && (
+                            <button type="button" onClick={() => { void regenerate({ kind: 'rewrite', activeModel: true }); }} className={`${softBtn} mt-3 ml-2`} style={ink('--np-ink-secondary')}>
+                                Use the Active Model
                             </button>
                         )}
                         {notice && <p className="mt-3 text-[12px] leading-4" style={ink('--np-ink-secondary')}>{notice}</p>}

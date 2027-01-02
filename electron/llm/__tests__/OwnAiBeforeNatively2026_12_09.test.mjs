@@ -211,12 +211,13 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
   test('a stale "natively" id behind a custom or Ollama pick does not put Natively first', async () => {
     // setModel leaves currentModelId alone when the user switches to a custom
     // endpoint or Ollama, so someone who moved off Natively still has it there.
-    for (const pick of [{ customProvider: {} }, { useOllama: true }, { activeCurlProvider: {} }]) {
+    // Ollama is asked alone (Peepshow, 2027-01-02).
+    for (const [pick, writer] of [[{ customProvider: {} }, 'Antigravity'], [{ useOllama: true }, 'Ollama'], [{ activeCurlProvider: {} }, 'Antigravity']]) {
       const { h, calls } = summaryHelper({ currentModelId: 'natively', antigravityFallbackModel: () => 'gemini-3-flash',
         streamWithAntigravity: async function* () { calls.push('antigravity'); yield 'Antigravity summary.'; }, ...pick });
       assert.equal(h.nativelyIsActiveModel(), false, JSON.stringify(pick));
-      assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Antigravity summary.', JSON.stringify(pick));
-      assert.deepEqual(calls, ['antigravity']);
+      assert.equal(await h.generateMeetingSummary('sys', 'transcript'), `${writer} summary.`, JSON.stringify(pick));
+      assert.deepEqual(calls, [writer.toLowerCase()]);
     }
   });
 
@@ -329,11 +330,11 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     // setModel leaves currentModelId alone for these picks, so a user who
     // moved off a big OpenCode model still has it there. It must not write
     // the notes ahead of the endpoint they chose.
-    for (const pick of [{ customProvider: {} }, { activeCurlProvider: {} }, { useOllama: true }]) {
+    for (const [pick, writer] of [[{ customProvider: {} }, 'Natively'], [{ activeCurlProvider: {} }, 'Natively'], [{ useOllama: true }, 'Ollama']]) {
       const x = summaryHelper({ currentModelId: 'opencode/claude-sonnet-5-5', hasOpencodeCredential: () => true, ...pick });
       x.h.generateWithOpencode = async () => { x.calls.push('opencode'); return 'OpenCode summary.'; };
-      assert.equal(await x.h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.', JSON.stringify(pick));
-      assert.deepEqual(x.calls, ['natively'], JSON.stringify(pick));
+      assert.equal(await x.h.generateMeetingSummary('sys', 'transcript'), `${writer} summary.`, JSON.stringify(pick));
+      assert.deepEqual(x.calls, [writer.toLowerCase()], JSON.stringify(pick));
       // notesChunkTargetTokens mirrors these rungs: no larger chunk for a rung
       // that is not seated.
       assert.equal(x.h.notesChunkTargetTokens(), undefined, `chunk ${JSON.stringify(pick)}`);
@@ -365,10 +366,11 @@ describe('meeting notes: own models with >= 64k in and out first, Natively next,
     assert.equal(await unreportedBig.h.generateMeetingSummary('sys', 'transcript'), '9Router summary.');
   });
 
-  test('Ollama with Natively on: Natively writes it, Ollama is the last resort', async () => {
+  // Until 2027-01-02 Natively wrote it: Ollama was the last resort.
+  test('Ollama with Natively on: Ollama writes it, and Natively is not asked', async () => {
     const { h, calls } = summaryHelper({ useOllama: true });
-    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Natively summary.');
-    assert.deepEqual(calls, ['natively']);
+    assert.equal(await h.generateMeetingSummary('sys', 'transcript'), 'Ollama summary.');
+    assert.deepEqual(calls, ['ollama']);
   });
 
   test('the first qualifying rung fails: Natively writes it, and that rung waits behind Natively for the next chunks', async () => {
@@ -661,7 +663,6 @@ describe('a stale gateway id behind a custom / cURL / Ollama pick: screenshots a
     await real.h.chatWithGemini('hello', undefined, undefined, true);
     assert.deepEqual(real.calls, ['generateWithOpencode'], 'the real OpenCode selection still answers directly');
     for (const pick of [
-      { useOllama: true }, // Ollama picked but not running
       { customProvider: { id: 'c', name: 'Mine', curlCommand: 'curl x' }, isProviderDisabled: (f) => f === 'custom' },
       { activeCurlProvider: { id: 'k', name: 'Mine', curlCommand: 'curl x' }, isProviderDisabled: (f) => f === 'custom' },
     ]) {
@@ -670,6 +671,10 @@ describe('a stale gateway id behind a custom / cURL / Ollama pick: screenshots a
       assert.ok(!x.calls.includes('generateWithOpencode'), `${JSON.stringify(Object.keys(pick))}: ${x.calls.join(', ')}`);
       assert.deepEqual(x.calls, ['generateWithNatively'], 'the fallback list answers');
     }
+    // Ollama picked but not running: until 2027-01-02 the fallback list answered here too. Nobody does now.
+    const ollama = chatHelper({ useOllama: true, isOllamaReachable: async () => false });
+    assert.match(await ollama.h.chatWithGemini('hello', undefined, undefined, true), /^The selected local model did not answer: Ollama /);
+    assert.deepEqual(ollama.calls, [], 'a selected Ollama is asked alone');
   });
 });
 

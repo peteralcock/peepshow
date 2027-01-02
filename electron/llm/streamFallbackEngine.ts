@@ -498,6 +498,9 @@ export async function* openHedged(
   }
 }
 
+/** Fixed start of every sentence that says why a selected local model gave no answer (LLMHelper). */
+export const LOCAL_MODEL_FAILED = 'The selected local model did not answer: ';
+
 /**
  * The exact failure shapes LLMHelper's streaming generators yield instead of
  * throwing. Anchored at the start of the chunk and kept narrow on purpose: a
@@ -507,7 +510,8 @@ export function isProviderErrorProse(chunk: string): boolean {
   const t = chunk.trimStart();
   return /^Error: Custom Provider returned HTTP \d{3}\b/.test(t)
     || /^Error streaming from custom provider\./.test(t)
-    || /^Error: Failed to stream from Ollama\b/.test(t);
+    || /^Error: Failed to stream from Ollama\b/.test(t)
+    || t.startsWith(LOCAL_MODEL_FAILED);
 }
 
 /**

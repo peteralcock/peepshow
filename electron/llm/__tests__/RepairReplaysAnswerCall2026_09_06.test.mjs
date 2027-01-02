@@ -394,7 +394,7 @@ describe('a selected single provider now fails over — or retries itself in par
     excludedBranch('yield* this.streamWithOllama(contextOsGoverningBlock', 'if (this.useOllama) {');
     excludedBranch(
       'yield* this.streamWithCodexCli(userContent, finalSystemPrompt, false, imagePaths, abortSignal);',
-      'if (this.isCodexCliModel(this.currentModelId) && this.isCodexAvailable()) {',
+      'if (!this.ownEndpointSelected() && this.isCodexCliModel(this.currentModelId) && this.isCodexAvailable()) {',
     );
     for (const id of ['ollama', 'codex', 'codex_cli']) {
       assert.equal(new RegExp(`streamSelectedProviderWithFailover\\(\\{\\s*\\n?\\s*id: '${id}'`).test(llm), false,

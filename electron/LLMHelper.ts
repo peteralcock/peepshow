@@ -68,7 +68,7 @@ import {
 import { filterOllamaGenerationModels } from "./llm/ollamaGenerationModels"
 import { modelsRunByOllama, ollamaCloudRefusal } from "./llm/ollamaCloudModels"
 import { policyRefusal } from "./security/refusal"
-import { isProviderErrorProse } from "./llm/streamFallbackEngine"
+import { isProviderErrorProse, LOCAL_MODEL_FAILED } from "./llm/streamFallbackEngine"
 import {
   runStreamingVisionFallback,
   DEFAULT_VISION_FALLBACK_CONFIG,
@@ -93,6 +93,7 @@ import {
   resolveOllamaVision,
   customProviderSupportsVision,
   customProviderIsLocal,
+  isOwnServerId,
   isLegacyRemoteOllamaVisionName,
 } from "./llm/visionCapability"
 import { assertProviderDataScopes, getDeniedDataScopes, routeWithScopeFallback, ProviderRouter, DOCUMENT_GROUNDING_SCOPE_DENIED_MESSAGE, isProviderFamilyDisabled, ProviderDisabledError, type ProviderDataScope, type ProviderDataScopePolicy } from "./llm/ProviderRouter"
@@ -144,6 +145,19 @@ import type {
   DirectAssistSelection,
 } from './direct-assist/types';
 const NATIVELY_API_URL = nativelyApiBase();
+
+/** A server of the user's own that they removed: there is nothing to ask, and nobody else is asked (selectionWorksAlone). */
+const REMOVED_SERVER_MESSAGE = `${LOCAL_MODEL_FAILED}its server was removed. Pick another model in Settings > AI Providers.`;
+const removedServer = (id: string): CustomProvider => ({ id, name: 'Removed server', curlCommand: '', localOnly: true });
+
+/** A screenshot that nobody could be asked about, as the user reads it. */
+const NO_READER_RE = /^No vision-capable provider configured\.\s*/;
+const noReaderText = (reason: string): string => reason.replace(NO_READER_RE, "I can't read screenshots with the current setup. ");
+
+/** The server of the user's own with this id. One that they removed is still no cloud model. */
+function ownServer(id: string, saved: (CustomProvider | CurlProvider)[]): CustomProvider | null {
+  return saved.find((p) => p.id === id) ?? (isOwnServerId(id) ? removedServer(id) : null);
+}
 
 function nowMs(): number {
   try {
@@ -1819,13 +1833,80 @@ export class LLMHelper {
   }
 
   /**
-   * May only models on this device read what a turn or a meeting says? Yes with a local model selected (2027-01-02):
-   * a cloud provider that also has a key is then no fallback, neither for the answer nor for the work around it
-   * (notes, background checks, questions about a meeting, screenshots). A Background Model the user picked is
-   * their own choice and is still asked (callFastModel).
+   * Is the selected model asked alone (2027-01-02)? Ollama is, wherever it runs, and so is a server of the user's own on
+   * this device or network: a cloud provider that also has a key is then no fallback, neither for the answer nor for the
+   * work around it (notes, background checks, questions about a meeting, screenshots). A Background Model the user picked
+   * is their own choice and is still asked (callFastModel).
    */
-  private onlyOnDevice(): boolean {
-    return this.isLocalOnlyMode || this.selectionStaysOnDevice();
+  public selectionWorksAlone(): boolean {
+    const own = this.customProvider ?? this.activeCurlProvider;
+    return own ? customProviderIsLocal(own) : !!this.useOllama;
+  }
+
+  /** The same for a model that is not the running one, such as the saved default. */
+  public modelWorksAlone(modelId: string): boolean {
+    return modelId.startsWith('ollama-') || customProviderIsLocal(ownServer(modelId, this.configuredCustomProviders ?? []));
+  }
+
+  /** The selected model while it works alone, named as setModel takes it. Null while a cloud model is selected. */
+  public localSelectionId(): string | null {
+    if (!this.selectionWorksAlone()) return null;
+    return (this.customProvider ?? this.activeCurlProvider)?.id ?? `ollama-${this.ollamaModel}`;
+  }
+
+  /**
+   * This helper as it answers while the local model `modelId` is selected, whatever is selected by then: the notes of a
+   * meeting held with it are written after the Active Model is back. Keys, settings and the user's own servers are still
+   * read from here at each call.
+   */
+  public withLocalModel(modelId: string): LLMHelper {
+    const view: LLMHelper = Object.create(this);
+    view._providerBreaker = undefined; // asked at once, also soon after it failed: there is nobody else
+    view.activeCurlProvider = null;
+    view.useOllama = modelId.startsWith('ollama-');
+    if (view.useOllama) {
+      view.ollamaModel = modelId.slice('ollama-'.length);
+      view.customProvider = null;
+    } else {
+      Object.defineProperty(view, 'customProvider', { get: () => ownServer(modelId, this.configuredCustomProviders) ?? removedServer(modelId) });
+    }
+    return view;
+  }
+
+  private noCloudStandIn(): boolean {
+    return this.isLocalOnlyMode || this.selectionWorksAlone();
+  }
+
+  /**
+   * Why a selected model that works alone cannot be asked at all: its server was removed, or it is switched off in
+   * Settings. Said before anything is tried, as nobody else answers in its place.
+   */
+  private selectionGone(): Error | null {
+    if (!this.selectionWorksAlone()) return null;
+    const own = this.customProvider ?? this.activeCurlProvider;
+    if (own && !own.curlCommand) return new Error(REMOVED_SERVER_MESSAGE);
+    if (!this.isProviderDisabled(own ? 'custom' : 'ollama') && !(own && this.isProviderDisabled(own.id))) return null;
+    return new Error(`${LOCAL_MODEL_FAILED}${own?.name ?? 'Ollama'} is switched off in Settings > AI Providers. Switch it on again, or pick another model there.`);
+  }
+
+  /** What the user reads when the selected model works alone and failed. */
+  private localFailureText(): string {
+    const name = (this.customProvider ?? this.activeCurlProvider)?.name ?? 'Ollama';
+    return `${LOCAL_MODEL_FAILED}${name} could not be reached or returned an error. Check that it is running, then ask again.`;
+  }
+
+  /**
+   * Why the selected model, which works alone, was not even asked. That it cannot read images is said only when it is
+   * so: Ollama may be switched off or down, or too slow to say what its models can do.
+   */
+  private async whyLocalNotAsked(hasImage: boolean): Promise<string> {
+    const gone = this.selectionGone();
+    if (gone) return gone.message;
+    if (this.useOllama) {
+      if (hasImage && this.ollamaVisionRefreshInFlight) return `${LOCAL_MODEL_FAILED}Ollama did not answer in time. Ask again in a moment.`;
+      if (!hasImage || !(await this.isOllamaReachable())) return this.localFailureText();
+    }
+    return `No vision-capable provider configured. ${NO_LOCAL_MODEL_FOR_SCREENSHOTS}`;
   }
 
   /**
@@ -2778,6 +2859,16 @@ export class LLMHelper {
    * Triggers initial model discovery and starts background scheduler.
    */
   public async initModelVersionManager(): Promise<void> {
+    // Register this instance for VisionProviderRegistry (vision-first screen pipeline).
+    // Registry calls a global accessor instead of constructing its own LLMHelper, so
+    // there is exactly one live helper per Electron process with the user's keys/state.
+    // Before the discovery below, which waits for the network: until then nobody could
+    // see that a local model is selected.
+    try {
+      (global as any).__nativelyGetLLMHelper = () => this;
+    } catch {
+      // global isn't writable in some test contexts; ignored.
+    }
     this.modelVersionManager.setApiKeys({
       openai: this.openaiApiKey,
       gemini: this.apiKey,
@@ -2786,14 +2877,6 @@ export class LLMHelper {
     });
     await this.modelVersionManager.initialize();
     console.log(this.modelVersionManager.getSummary());
-    // Register this instance for VisionProviderRegistry (vision-first screen pipeline).
-    // Registry calls a global accessor instead of constructing its own LLMHelper, so
-    // there is exactly one live helper per Electron process with the user's keys/state.
-    try {
-      (global as any).__nativelyGetLLMHelper = () => this;
-    } catch {
-      // global isn't writable in some test contexts; ignored.
-    }
   }
 
   // ─── Vision invocation surface (Phase 3 — VisionProviderRegistry) ────────
@@ -3557,6 +3640,12 @@ export class LLMHelper {
   // via setGroqApiKey().
   private _groqLocalDisabled: boolean = false;
 
+  /** A server of the user's own was changed or removed: the running selection and the spares follow. */
+  public setOwnServers(ownServers: (CustomProvider | CurlProvider)[]): void {
+    this.configuredCustomProviders = ownServers;
+    if (this.customProvider) this.customProvider = ownServer(this.customProvider.id, ownServers) ?? removedServer(this.customProvider.id);
+  }
+
   public setModel(modelId: string, customProviders: (CustomProvider | CurlProvider)[] = []) {
     // Map UI short codes to internal Model IDs
     let targetModelId = modelId;
@@ -3600,7 +3689,7 @@ export class LLMHelper {
       return;
     }
 
-    const custom = customProviders.find(p => p.id === targetModelId);
+    const custom = ownServer(targetModelId, customProviders);
     if (custom) {
       if (this.useOllama) void this.releaseOllamaModels();
       this.useOllama = false;
@@ -3685,7 +3774,7 @@ export class LLMHelper {
     // Belt and braces with the per-method guards: a local-only user gets no
     // cloud spare offered at all, so the failure mode is "no spare" rather
     // than "a spare that throws on every turn". The same behind a local endpoint.
-    if (this.onlyOnDevice()) return spares;
+    if (this.noCloudStandIn()) return spares;
     // …and none for a turn carrying text from a kept-on-device screenshot:
     // every spare is a cloud provider, and the boundary would refuse each one.
     if (hasOnDeviceScreenText(userContent) || hasOnDeviceScreenText(finalSystemPrompt)) return spares;
@@ -4218,6 +4307,8 @@ export class LLMHelper {
   }
 
   private async callOllama(prompt: string, imagePath?: string | string[], systemPrompt?: string): Promise<string> {
+    const gone = this.selectionGone();
+    if (gone) throw gone;
     this.cancelOllamaRecordFor(undefined);
     try {
       let images: string[] | undefined;
@@ -4455,7 +4546,7 @@ export class LLMHelper {
    * it is one of the two; otherwise Codex before Antigravity, the streaming order.
    */
   public getOAuthRecordReader(): { family: 'codex-cli' | 'antigravity'; model: string } | null {
-    if (this.onlyOnDevice()) return null;
+    if (this.noCloudStandIn()) return null;
     const codex = (): { family: 'codex-cli'; model: string } | null => {
       if (!this.isCodexAvailable()) return null;
       const model = this.getSelectedCodexCliModel();
@@ -6154,12 +6245,9 @@ let isMultimodal = !!(imagePaths?.length);
       }
 
       // A local model is selected and could not answer: Ollama is not running or
-      // has no model that reads the screenshot, or custom providers are switched
-      // off. The cloud providers below do not answer in its place.
-      if (this.selectionStaysOnDevice()) {
-        if (cloudIsMultimodal) return `I can't read screenshots with the current setup. ${NO_LOCAL_MODEL_FOR_SCREENSHOTS}`;
-        throw new Error(this.useOllama ? 'Ollama is not running, or has no model installed' : 'The selected custom provider is switched off in Settings > AI Providers');
-      }
+      // has no model that reads the screenshot, or it is switched off. The cloud
+      // providers below do not answer in its place.
+      if (this.selectionWorksAlone()) return noReaderText(await this.whyLocalNotAsked(cloudIsMultimodal));
 
       // --- Direct Routing based on Selected Model ---
       // Not behind an Ollama / custom / cURL pick: setModel leaves currentModelId
@@ -7344,7 +7432,7 @@ let isMultimodal = !!(imagePaths?.length);
       // seam replaces a hand-rolled copy rather than adding a layer.
       const pickedFast = await this.callFastModel(message, { timeoutMs, signal: controller.signal, json: true });
       if (pickedFast) return pickedFast;
-      if (this.selectionStaysOnDevice()) return '';
+      if (this.selectionWorksAlone()) return '';
       if (this.client) {
         this.assertOutboundScopes('gemini', message);
         // @ts-ignore — abortSignal is accepted by the SDK's request config
@@ -7425,7 +7513,7 @@ let isMultimodal = !!(imagePaths?.length);
     const picked = await this.callFastModel(message, { signal, json: true, timeoutMs: FAST_MODEL_JUDGE_RUNG_TIMEOUT_MS });
     if (picked) return picked;
     // Every rung below is a cloud provider; the structured ladder has the local ones.
-    if (this.selectionStaysOnDevice()) return this.generateContentStructured(message, { signal, dataScopes: ['transcript'] });
+    if (this.selectionWorksAlone()) return this.generateContentStructured(message, { signal, dataScopes: ['transcript'] });
 
     // Once an own key is refused on this call (the fast pick's included), a
     // Natively key goes next: trying the user's other own keys first spent the
@@ -7885,7 +7973,7 @@ let isMultimodal = !!(imagePaths?.length);
     if (selectedRung) providers.push(selectedRung);
 
     // In place: the rungs above read this list when they run.
-    if (this.selectionStaysOnDevice()) providers.splice(0, Infinity, ...providers.filter((p) => p.onDevice));
+    if (this.selectionWorksAlone()) providers.splice(0, Infinity, ...providers.filter((p) => p.onDevice));
 
     if (providers.length === 0) {
       throw new Error('No reasoning model available. Add an AI provider key in Settings > AI Providers, or a custom provider.');
@@ -10010,6 +10098,7 @@ let isMultimodal = !!(imagePaths?.length);
     imagePaths: string[] = [],
     responsePath?: string,
   ): Promise<string> {
+    if (!curlCommand) throw new Error(REMOVED_SERVER_MESSAGE);
     this.assertOutboundScopes('custom_provider', combinedMessage, imagePaths);
 
     // 1. Parse cURL to JSON object
@@ -10462,7 +10551,7 @@ let isMultimodal = !!(imagePaths?.length);
     const MAX_RETRIES_PER_PROVIDER = 3;
 
     // With a local model selected neither the cloud tiers nor Codex are asked.
-    const onlyOnDevice = this.onlyOnDevice();
+    const onlyOnDevice = this.noCloudStandIn();
     const allTiers = onlyOnDevice ? [] : this.modelVersionManager.getAllVisionTiers();
 
     // Sort tiers to enforce priority: OpenAI → Claude → Gemini Flash → Gemini Pro → Groq → others
@@ -10930,7 +11019,7 @@ let isMultimodal = !!(imagePaths?.length);
         providers.push({ name: 'Selected model', execute: () => this.streamOnSelectedModel(userContent, skipSystemPrompt ? undefined : (v2StreamBase ?? HARD_SYSTEM_PROMPT), abortSignal) });
       }
       // A local endpoint is asked alone, as Ollama is above.
-      if (this.selectionStaysOnDevice()) providers.splice(0, Infinity, ...providers.filter((p) => p.name === 'Selected model'));
+      if (this.selectionWorksAlone()) providers.splice(0, Infinity, ...providers.filter((p) => p.name === 'Selected model'));
     }
 
     if (providers.length === 0) {
@@ -11184,7 +11273,7 @@ let isMultimodal = !!(imagePaths?.length);
 
     // ── Build the candidate provider list ──────────────────────────────────
     const cloud: VisionStreamProvider[] = [];
-    const localOnly = this.onlyOnDevice();
+    const localOnly = this.noCloudStandIn();
     let prio = 0;
     // Direct DeepSeek (2026-10-01): is it the model the user selected, and does
     // the resolver say that model reads images? The name list for Flash
@@ -11443,7 +11532,7 @@ let isMultimodal = !!(imagePaths?.length);
     // provider is seated, cloud included, and an unbounded probe against a hung
     // daemon cost 5s on every screenshot.
     // Not when Ollama is switched off in Settings: selected-but-disabled must
-    // not receive the screenshot (streamWithOllama has no such check).
+    // not receive the screenshot.
     const ollamaUsable = this.useOllama && !this.isProviderDisabled('ollama');
     let ollamaVisionModel = ollamaUsable ? this.ollamaVisionModel : null;
     if (ollamaUsable && !ollamaVisionModel) {
@@ -11600,7 +11689,7 @@ let isMultimodal = !!(imagePaths?.length);
       if (sel && this.visionVerdict(sel).source === 'override' && this.visionVerdict(sel).reads === 'no') {
         throw new Error(`No vision-capable provider configured. "Reads images" is switched off for the selected model (${visionWireModel(sel.provider, sel.model)}) in Settings › AI Providers. Switch it back to Auto or On, or add another vision provider in Settings.`);
       }
-      if (localOnly) throw new Error(`No vision-capable provider configured. ${NO_LOCAL_MODEL_FOR_SCREENSHOTS}`);
+      if (localOnly) throw new Error(await this.whyLocalNotAsked(true));
       // OpenRouter's own catalogue said this model is text-only, so "check the
       // proxy is reachable" would be the wrong advice (2026-10-01).
       if (!localSelection && this.isOpenRouterModel(this.currentModelId) && storedVisionAnswer('openrouter', this.currentModelId) === false) {
@@ -11980,6 +12069,14 @@ let isMultimodal = !!(imagePaths?.length);
     // by the real answer type). Absent → legacy behavior (no change).
     routeOptions?: StreamRouteOptions
   ): AsyncGenerator<string, void, unknown> {
+    // A Fast Response pick answers a question without a picture whatever is selected.
+    const gone = this.selectionGone();
+    if (gone && (imagePaths?.length || !this.resolveFastPick())) {
+      this.noteAnswerError(abortSignal, gone);
+      yield gone.message;
+      return;
+    }
+
     // OKF Phase 1 (F7 fix): capture the caller-supplied `context` BEFORE the
     // mode-injection block below mutates it by prepending modeContextBlock.
     // For document-grounded answers this is the sanitized rolling-transcript
@@ -13379,8 +13476,10 @@ let isMultimodal = !!(imagePaths?.length);
           // model choice they could fix in one click. Otherwise providers were
           // tried and failed, and the generic advice is the right one.
           const reason = String(visionErr?.message || '');
-          yield /^No vision-capable provider configured\./.test(reason)
-            ? `I can't read screenshots with the current setup. ${reason.replace(/^No vision-capable provider configured\.\s*/, '')}`
+          // A selected local model was asked alone: what failed is that one.
+          yield NO_READER_RE.test(reason) ? noReaderText(reason)
+            : reason.startsWith(LOCAL_MODEL_FAILED) ? reason
+            : this.selectionWorksAlone() ? this.localFailureText()
             : "I couldn't read the screen just now — all vision models are unavailable. Check your API keys (OpenAI, Claude, Gemini, or Groq) in Settings, or try again in a moment.";
         }
       }
@@ -15555,6 +15654,8 @@ let isMultimodal = !!(imagePaths?.length);
 
   // --- OLLAMA STREAMING (uses /api/chat with proper messages array) ---
   private async * streamWithOllama(message: string, context?: string, systemPrompt: string = TINY_SYSTEM_PROMPT, imagePaths?: string[], abortSignal?: AbortSignal, modelOverride?: string, strictErrors = false): AsyncGenerator<string, void, unknown> {
+    const gone = this.selectionGone();
+    if (gone) throw gone;
     // When a screenshot is attached and the primary model is text-only, the
     // caller passes the resolved vision-capable model here so the image is
     // actually understood instead of silently dropped.
@@ -15807,6 +15908,7 @@ let isMultimodal = !!(imagePaths?.length);
       if (strictErrors) throw new Error('Custom provider not configured');
       return;
     }
+    if (!selectedCustomProvider.curlCommand) throw new Error(REMOVED_SERVER_MESSAGE);
     // We reuse the executeCustomProvider logic but we need it to stream.
     // If the user provided a curl command, it might support streaming (SSE) or not.
     // If we execute it via Child Process, we can read stdout stream.
@@ -16824,9 +16926,8 @@ let isMultimodal = !!(imagePaths?.length);
     // filters below — a local model selected, local-only mode, image
     // capability, the privacy guards, and the two hard-fail outbound scopes —
     // are what decide where a request may go.
-    const onlyOnDevice = this.isLocalOnlyMode || (selected.provider === 'ollama'
-      ? customProviderIsLocal({ curlCommand: this.ollamaUrl })
-      : selected.provider === 'custom' && customProviderIsLocal(this.snapshotDirectCustomProvider(selected.model)));
+    const onlyOnDevice = this.isLocalOnlyMode || selected.provider === 'ollama'
+      || (selected.provider === 'custom' && customProviderIsLocal(this.snapshotDirectCustomProvider(selected.model)));
 
     const eligible = (provider: DirectAssistProvider, model: string): boolean => {
       if (DIRECT_ASSIST_LADDER_INELIGIBLE_PROVIDERS.includes(provider)) return false;
@@ -18164,7 +18265,7 @@ let isMultimodal = !!(imagePaths?.length);
    * NotesFewerCalls2026_12_13.test.mjs).
    */
   public notesChunkTargetTokens(): number | undefined {
-    if (this.onlyOnDevice()) return undefined;
+    if (this.noCloudStandIn()) return undefined;
     if (this.hasNatively() && this.nativelyIsActiveModel()) return undefined;
     const now = Date.now();
     const selected = this.selectedModelTextCall();
@@ -18631,7 +18732,7 @@ let isMultimodal = !!(imagePaths?.length);
       const failedAt = this.notesFailures().get(r.name);
       if (failedAt !== undefined && now - failedAt < NOTES_RUNG_FAILURE_MEMORY_MS) r.demoted = true;
     }
-    const plan = this.onlyOnDevice()
+    const plan = this.noCloudStandIn()
       ? own.filter((r) => r.name === 'Custom provider' || r.name === 'Ollama')
       : orderNotesRungs(own, nativelyRung, this.nativelyIsActiveModel());
     console.log(`[LLMHelper] Summary order: ${plan.map((r) => r === nativelyRung ? r.name

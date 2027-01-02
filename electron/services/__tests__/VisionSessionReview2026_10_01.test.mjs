@@ -346,7 +346,8 @@ describe('Direct Assist and an AgentRouter model nothing is known about', () => 
 describe('small ones from the audit', () => {
   test('Ollama switched off in Settings is not seated for a screenshot', async () => {
     const h = cloudHelper('gemini-3.8-flash', { client: {}, useOllama: true, ollamaModel: 'llava', ollamaVisionModel: 'llava', isProviderDisabled: (f) => f === 'ollama' });
-    assert.ok(!(await h.buildVisionChain(REQ)).some((p) => p.id === 'ollama'));
+    // Nor is anybody else (2027-01-02): a selected Ollama is asked alone, and the app says what is wrong.
+    await assert.rejects(h.buildVisionChain(REQ), /Ollama is switched off in Settings > AI Providers/);
   });
   test('the DeepSeek rung sends to the model that was approved when the chain was built', async () => {
     const sent = [];

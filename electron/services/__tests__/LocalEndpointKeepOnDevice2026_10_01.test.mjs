@@ -113,8 +113,10 @@ describe('"Keep screenshots on this device" with a local custom endpoint selecte
     endpoint = fakeEndpoint();
     credentials(['custom']);
     const h = helperWith(provider(await endpoint.start()));
-    assert.equal(await ask(h, 'what is on my screen?', [png]), PRIVATE_VISION_NO_LOCAL_MESSAGE);
+    // Until 2027-01-02: PRIVATE_VISION_NO_LOCAL_MESSAGE, which did not say that it is switched off.
+    assert.match(await ask(h, 'what is on my screen?', [png]), /^The selected local model did not answer: LM Studio is switched off in Settings > AI Providers\./);
     assert.equal(endpoint.requests.length, 0);
+    assert.deepEqual(h.cloud, []);
   });
   test('the endpoint fails: an error is shown, and nothing falls through to the cloud', async () => {
     endpoint = fakeEndpoint({ status: 500 });

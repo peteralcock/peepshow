@@ -1068,6 +1068,8 @@ interface Meeting {
         recipes?: Record<string, string>;
         /** Set when the user edited these notes by hand (Regenerate asks first). */
         userEditedAt?: number;
+        /** Notes that failed: the local model that was to write them. */
+        localModel?: string;
         // Phase 7 — PostCallWorkflow enhancements (schema v2). Backend writes
         // these via buildPostCallEnhancements(); UI renders them when present.
         schemaVersion?: number;
@@ -2527,9 +2529,9 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
 
     // Regenerating over notes the user edited asks first (the edits go; the
     // current version stays in its tab). Holds the request until answered.
-    const [pendingRegenerate, setPendingRegenerate] = useState<{ target?: string | { templateType?: string; modeId?: string } } | null>(null);
+    const [pendingRegenerate, setPendingRegenerate] = useState<{ target?: string | { templateType?: string; modeId?: string; activeModel?: boolean } } | null>(null);
 
-    const handleRegenerate = async (target?: string | { templateType?: string; modeId?: string }, confirmed = false) => {
+    const handleRegenerate = async (target?: string | { templateType?: string; modeId?: string; activeModel?: boolean }, confirmed = false) => {
         if (isRegenerating || !window.electronAPI?.regenerateMeetingSummary) return;
         if (!confirmed && notesWereEdited(baseMeeting.detailedSummary)) {
             setPendingRegenerate({ target });
@@ -2540,7 +2542,7 @@ const MeetingDetails: React.FC<MeetingDetailsProps> = ({ meeting: initialMeeting
         try {
             const res = await window.electronAPI.regenerateMeetingSummary(
                 meeting.id,
-                opts && (opts.templateType || opts.modeId) ? opts : undefined,
+                opts && (opts.templateType || opts.modeId || opts.activeModel) ? opts : undefined,
             );
             if (res?.success) {
                 await reloadMeeting();
@@ -3288,7 +3290,9 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                             >
                                 <p className="text-sm font-semibold text-text-primary mb-1">{t("Notes couldn't be generated")}</p>
                                 <p className="text-[12.5px] text-text-secondary leading-relaxed mb-4">
-                                    {t('The full transcript is saved — you can generate the notes again.')}
+                                    {meeting.detailedSummary?.localModel
+                                        ? t('You held this meeting with a local model, so only a local model is asked for its notes. Start it, then try again. Your Active Model can write them too. If it is a cloud model, it gets the transcript.')
+                                        : t('The full transcript is saved — you can generate the notes again.')}
                                 </p>
                                 <motion.button
                                     type="button"
@@ -3306,6 +3310,16 @@ ${meeting.detailedSummary.keyPoints?.map(item => `- ${item}`).join('\n') || 'Non
                                         {isRegenerating ? t('Generating…') : t('Try again')}
                                     </SwapText>
                                 </motion.button>
+                                {meeting.detailedSummary?.localModel && (
+                                    <button
+                                        type="button"
+                                        onClick={() => handleRegenerate({ activeModel: true })}
+                                        disabled={isRegenerating}
+                                        className="h-8 ml-2 text-[12px] font-medium px-3 rounded-md text-text-secondary hover:text-text-primary disabled:opacity-50 transition-[color,opacity]"
+                                    >
+                                        {t('Use the Active Model')}
+                                    </button>
+                                )}
                             </motion.div>
                         ) : compare ? (
                             /* Compare: the two versions blind, in place of the notes (their

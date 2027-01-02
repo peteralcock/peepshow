@@ -140,7 +140,7 @@ test('a picture attached to the notes is not kept once it was described', async 
   const picked = path.join(h.userData, 'whiteboard photo.png');
   fs.writeFileSync(picked, png);
   h.electron.dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [picked] });
-  assert.deepEqual(await overlay.invoke('live-notes:attach-image'), { count: 1 });
+  assert.equal((await overlay.invoke('live-notes:attach-image')).count, 1); // no AI is set up here: it says so too (2027-01-02)
   for (let i = 0; i < 100 && list(path.join(h.userData, 'meeting-attachments')).length; i += 1) await sleep(20);
   assert.deepEqual(list(path.join(h.userData, 'meeting-attachments')), []);
   assert.equal(fs.existsSync(picked), true, "the user's own file is never touched");
@@ -163,7 +163,7 @@ test('an attached picture is with the meeting at once, also when that has no det
     const atStop = details.attachedImages;
     assert.equal(atStop.length, 1, 'there before it was read, so a Stop now takes it along');
     assert.deepEqual(Object.keys(atStop[0]).sort(), ['at', 'description', 'name'], 'no path to a file that will be gone');
-    assert.deepEqual(await attaching, { count: 1 });
+    assert.equal((await attaching).count, 1);
     // The meeting ends while the file dialog is open: no picture is said to be added.
     h.electron.dialog.showOpenDialog = async () => { details = null; running = false; return { canceled: false, filePaths: [picked] }; };
     assert.equal((await overlay.invoke('live-notes:attach-image')).count, 0);

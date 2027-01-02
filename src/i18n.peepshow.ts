@@ -29,6 +29,19 @@ const ROWS: Record<string, readonly [string, string, string, string, string]> = 
     'Inicia Companion con Natively y le entrega las claves de los proveedores de IA que aprobaste. Es un programa aparte, fuera de la política de red.',
     'Inicia o Companion junto com o Natively e entrega a ele as chaves dos provedores de IA que você aprovou. É um programa à parte, fora da política de rede.',
   ],
+  // Settings > AI Providers, Active Model: a local model that cannot answer now.
+  '(switched off)': ['(выключено)', '（已关闭）', '（オフ）', '(desactivado)', '(desativado)'],
+  '(not available)': ['(недоступно)', '（不可用）', '（利用不可）', '(no disponible)', '(indisponível)'],
+  'Removed server': ['Удалённый сервер', '已移除的服务器', '削除されたサーバー', 'Servidor eliminado', 'Servidor removido'],
+  // Meeting page: a local model failed to write the notes.
+  'You held this meeting with a local model, so only a local model is asked for its notes. Start it, then try again. Your Active Model can write them too. If it is a cloud model, it gets the transcript.': [
+    'Вы провели эту встречу с локальной моделью, поэтому заметки запрашиваются только у локальной модели. Запустите её и попробуйте снова. Заметки может написать и ваша активная модель. Если это облачная модель, она получит расшифровку.',
+    '这次会议使用的是本地模型，因此只会请本地模型撰写笔记。请先启动它，然后重试。您的 Active Model 也可以撰写。如果它是云端模型，它会收到会议转录。',
+    'この会議ではローカルモデルを使ったため、ノートの作成もローカルモデルにだけ依頼します。モデルを起動してから、もう一度お試しください。現在のモデルに書かせることもできます。それがクラウドのモデルの場合、文字起こしが送信されます。',
+    'Hiciste esta reunión con un modelo local, así que solo se piden las notas a un modelo local. Inícialo e inténtalo de nuevo. Tu Active Model también puede escribirlas. Si es un modelo en la nube, recibirá la transcripción.',
+    'Você fez esta reunião com um modelo local, por isso as notas são pedidas apenas a um modelo local. Inicie-o e tente novamente. Seu modelo ativo também pode escrevê-las. Se for um modelo na nuvem, ele receberá a transcrição.',
+  ],
+  'Use the Active Model': ['Использовать активную модель', '使用 Active Model', '現在のモデルを使う', 'Usar el Active Model', 'Usar o modelo ativo'],
   // electron/main.ts checkForUpdates
   'Peepshow does not update itself: an official update would replace it with Natively. For a newer version, pull the source and build it again.': [
     'Peepshow не обновляется сам: официальное обновление заменило бы его на Natively. Чтобы получить новую версию, загрузите исходный код и соберите его заново.',

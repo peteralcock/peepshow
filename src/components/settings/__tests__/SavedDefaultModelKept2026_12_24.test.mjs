@@ -91,9 +91,8 @@ describe('a saved default whose list is not there is kept, and stays in the pick
 });
 
 describe('a default that is really gone is still replaced', () => {
+  // Not an Ollama model (since 2027-01-02): LocalChoiceStays2027_01_02.test.mjs.
   const gone = [
-    ['Ollama lists other models only', 'ollama-llama3:latest', {}, ollama(async () => ['qwen3:4b'])],
-    ['Ollama is switched off', 'ollama-llama3:latest', { disabledProviders: ['ollama'] }, ollama(async () => [])],
     ['the LiteLLM proxy was removed', 'litellm/gpt-4o', { cloudEnabledModels: { litellm: ['litellm/gpt-4o'] } }, {}],
     ['the LiteLLM model was un-ticked', 'litellm/gpt-4o', { hasLitellmBaseURL: true }, { getAvailableLiteLLMModels: async () => [] }],
     ['the LiteLLM proxy lists other models only', 'litellm/gpt-4o', { hasLitellmBaseURL: true, cloudEnabledModels: { litellm: ['litellm/gpt-4o'] } }, { getAvailableLiteLLMModels: async () => ['gpt-6-astra'] }],

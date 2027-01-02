@@ -160,6 +160,10 @@ export async function transcribeScreenForMemory(
     const { SettingsManager } = require('../SettingsManager');
     const { CredentialsManager } = require('../CredentialsManager');
     const settings = SettingsManager.getInstance();
+    // Asked for while a local model is selected: no cloud model reads it, also
+    // when one is selected before its turn comes (2027-01-02).
+    const { selectionIsLocal } = require('./VisionProviderRegistry') as typeof import('./VisionProviderRegistry');
+    const localOnly = selectionIsLocal();
     if (imagePaths.length > 1) {
       // One read for each (2026-12-25): one call for the set sent only the
       // last, and its text stood for all. Not one call with all of them: a
@@ -170,8 +174,10 @@ export async function transcribeScreenForMemory(
       const askedUnder = settings.getScreenUnderstandingMode();
       const texts = imagePaths.map(() => '');
       // Taken under one "Keep screenshots on this device" setting, never read
-      // under another: a switch in between leaves the rest unread.
-      for (let i = texts.length - 1; i >= 0 && settings.getScreenUnderstandingMode() === askedUnder; i -= 1) {
+      // under another: a switch in between leaves the rest unread. So does one
+      // from a local model to a cloud model.
+      const sameRule = () => settings.getScreenUnderstandingMode() === askedUnder && (!localOnly || selectionIsLocal());
+      for (let i = texts.length - 1; i >= 0 && sameRule(); i -= 1) {
         texts[i] = await transcribeScreenForMemory([imagePaths[i]], transcriptHint, options, meetingId);
         if (i > 0 && texts.some(Boolean)) {
           options.onPart?.(joinScreenDescriptions(texts.map((text, at) => text || (at < i ? SCREEN_BEING_READ : ''))));
@@ -208,7 +214,7 @@ export async function transcribeScreenForMemory(
       screenUnderstandingMode: settings.getScreenUnderstandingMode(),
       technicalInterviewVisionFirst: settings.getTechnicalInterviewVisionFirst(),
       providerPolicy: {
-        localOnly: settings.getScreenUnderstandingMode() === 'private_vision',
+        localOnly: settings.getScreenUnderstandingMode() === 'private_vision' || localOnly,
         allowScreenshots: providerScopes.screenshots !== false,
         visionAvailable: credentials.anyVisionProviderConfigured?.() ?? true,
         localVisionAvailable: credentials.anyLocalVisionProviderConfigured?.() ?? false,

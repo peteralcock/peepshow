@@ -9461,6 +9461,25 @@ export class AppState {
     // sequence awaits this completion in startMeeting() before booting a new
     // session on the (still-shared) STT instances.
     const ragManager = this.ragManager;
+    const llmHelper = this.processingHelper.getLLMHelper();
+    const heldWith = llmHelper.localSelectionId();
+    let selected = false;
+    // Once, and not over a model that was picked meanwhile.
+    const selectActiveModel = () => {
+      if (selected || llmHelper.localSelectionId() !== heldWith) return;
+      selected = true;
+      try {
+        const { CredentialsManager } = require('./services/CredentialsManager');
+        const cm = CredentialsManager.getInstance();
+        const defaultModel = cm.getDefaultModel();
+        const all = [...(cm.getCurlProviders() || []), ...(cm.getCustomProviders() || [])];
+        console.log(`[Main] Reverting model to default: ${defaultModel}`);
+        llmHelper.setModel(defaultModel, all);
+        this.sendModelChanged(defaultModel);
+      } catch (e) {
+        console.error('[Main] Failed to revert model:', e);
+      }
+    };
     this._pendingTeardown = (async () => {
       // CRITICAL ORDERING: await the native capture teardown FIRST, before any
       // of the STT/RAG drain below. startMeeting() awaits this whole
@@ -9479,17 +9498,10 @@ export class AppState {
         //    revert lands ~250 ms after Stop, by which point the launcher is
         //    already painted and the overlay is hidden, so the user never
         //    sees a stutter.
-        try {
-          const { CredentialsManager } = require('./services/CredentialsManager');
-          const cm = CredentialsManager.getInstance();
-          const defaultModel = cm.getDefaultModel();
-          const all = [...(cm.getCurlProviders() || []), ...(cm.getCustomProviders() || [])];
-          console.log(`[Main] Reverting model to default: ${defaultModel}`);
-          this.processingHelper.getLLMHelper().setModel(defaultModel, all);
-          this.sendModelChanged(defaultModel);
-        } catch (e) {
-          console.error('[Main] Failed to revert model:', e);
-        }
+        //    With a model on this computer running it waits until the meeting is
+        //    saved (step 3): the last sentences are still to come, and a cloud
+        //    model must not be asked about them.
+        if (!heldWith) selectActiveModel();
 
         // 1. Grace window for STT trailing finals (Google/Soniox/Deepgram all
         //    reply to finalize() within 100–200ms). 250ms is conservative.
@@ -9545,6 +9557,7 @@ export class AppState {
         // 3. Snapshot transcript + persist placeholder + queue title/summary LLM.
         //    intelligenceManager.stopMeeting itself runs LLM in background.
         const stopResult = await this.intelligenceManager.stopMeeting();
+        selectActiveModel();
         const meetingId = stopResult?.meetingId ?? null;
         // The notes window says its notes are going into the meeting notes.
         try { this.liveNotes.meetingEnded(meetingId); } catch { /* the window keeps its text */ }
@@ -9581,6 +9594,7 @@ export class AppState {
       } catch (err) {
         console.error('[Main] Background meeting teardown failed:', err);
       } finally {
+        selectActiveModel();
         // Sends nothing when it was sent above.
         this.meetingAudio.end();
         this.resourceUsage.meetingEnded();

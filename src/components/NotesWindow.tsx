@@ -202,7 +202,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
     // writes them; MeetingPersistence.claimWriter).
     const [savedSurface, setSavedSurface] = useState<'overlay' | 'notepad' | null>(null);
     const [resumeBusy, setResumeBusy] = useState(false);
-    const [resumeNotice, setResumeNotice] = useState<string | null>(null);
+    const [notice, setNotice] = useState<string | null>(null);
     // The phase the page was in before, to tell the page a Stop left (its heading
     // is the live one) from a saved meeting opened onto it (heading from the row).
     const prevPhaseRef = useRef<Phase>(phase);
@@ -411,10 +411,10 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         return () => { cancelled = true; off?.(); };
     }, [phase, meetingId, preview, clearTurns]);
     useEffect(() => {
-        if (!resumeNotice) return;
-        const timer = setTimeout(() => setResumeNotice(null), 4_000);
+        if (!notice) return;
+        const timer = setTimeout(() => setNotice(null), 4_000);
         return () => clearTimeout(timer);
-    }, [resumeNotice]);
+    }, [notice]);
 
     // The ^ panel's transcript (main sends it here only while the window is open).
     useEffect(() => {
@@ -957,6 +957,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         try {
             const res = await window.electronAPI?.liveNotesAttachImage?.();
             if (res?.count !== undefined) setAttached(res.count);
+            if (res?.message) setNotice(res.message);
         } finally {
             setWorking(null);
         }
@@ -1083,12 +1084,12 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
         try {
             const result = await resumeSavedMeeting(meetingId);
             if (!result.success) {
-                setResumeNotice(result.code === 'meeting-running' ? 'Stop the meeting that is running first.'
+                setNotice(result.code === 'meeting-running' ? 'Stop the meeting that is running first.'
                         : result.code === 'mic-permission-denied' ? 'Natively needs microphone access to record.'
                             : 'Could not resume this meeting.');
             }
         } catch {
-            setResumeNotice('Could not resume this meeting.');
+            setNotice('Could not resume this meeting.');
         } finally {
             setResumeBusy(false);
         }
@@ -1827,8 +1828,8 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
                             </div>
                             </MotionConfig>
                         )}
-                        {resumeNotice && (
-                            <p className="-mt-1 text-center text-[12px] leading-4" style={ink('--np-ink-secondary')} role="status">{resumeNotice}</p>
+                        {notice && (
+                            <p className="-mt-1 text-center text-[12px] leading-4" style={ink('--np-ink-secondary')} role="status">{notice}</p>
                         )}
                         {phase === 'live' && paused && !showTranscript && !askOpen && (
                             <p className="-mt-1 text-center text-[12px] leading-4" style={ink('--np-ink-secondary')}>Transcription paused</p>

@@ -241,9 +241,10 @@ function requestUrl(curl: string): string {
 /** Loopback, link-local or RFC-1918, decided on the PARSED address — never by a
  *  string prefix (`10.example.com` and `172.16.evil.com` are public names). */
 function isPrivateHost(rawHost: string): boolean {
-  const host = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host === '::1') return true;
-  if (host.endsWith('.local')) return true;
+  const host = rawHost.toLowerCase().replace(/^\[|\]$|\.$/g, '');
+  if (host.includes(':')) return host === '::1' || /^(?:f[cd][0-9a-f]{2}|fe[89ab][0-9a-f]):/.test(host); // or unique-local, link-local
+  // One word, or an ending kept for private networks: no public name server answers for these.
+  if (!host.includes('.') || /\.(?:local|localhost|lan|internal|home\.arpa)$/.test(host)) return true;
   const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   if (!v4) return false;
   const [a, b, c, d] = v4.slice(1).map(Number);
@@ -256,11 +257,17 @@ function isPrivateHost(rawHost: string): boolean {
   return false;
 }
 
+/** Only a server of the user's own has an id of this form (crypto.randomUUID, in AIProvidersSettings.tsx). */
+export function isOwnServerId(id: string): boolean {
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
+}
+
 /**
  * Decide whether a custom provider's endpoint is on this machine or the local
  * network, so local-only mode keeps using it and the chain doesn't treat it as
  * a cloud provider. Judges the host of the URL the request goes to
- * (requestUrl) for a loopback / link-local / RFC-1918 address.
+ * (requestUrl) with isPrivateHost. A server at home under a public name cannot
+ * be told from a hosted one.
  *
  * An explicit `localOnly` flag, when present, wins over URL detection.
  */
