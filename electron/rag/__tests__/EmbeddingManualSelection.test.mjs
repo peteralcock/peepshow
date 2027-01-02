@@ -35,14 +35,17 @@ const ALL = {
   customEmbeddingDims: 1024,
 };
 
-describe('automatic mode is unchanged', () => {
-  test('with no explicit choice, the priority chain still decides', () => {
-    assert.deepEqual(names(ALL), ['natively', 'custom', 'openai', 'gemini', 'ollama']);
+/** What is used without a choice: the servers on this computer (2027-01-02). */
+const HERE = ['custom', 'ollama'];
+
+describe('automatic mode', () => {
+  test('with no explicit choice, only the servers on this computer are used', () => {
+    assert.deepEqual(names(ALL), HERE);
   });
 });
 
 describe('an explicit choice wins over the chain', () => {
-  test('choosing Gemini yields ONLY Gemini, even though Natively ranks higher', () => {
+  test('choosing Gemini yields ONLY Gemini', () => {
     // The headline bug: natively is first in the chain, so picking gemini did nothing.
     assert.deepEqual(names({ ...ALL, embeddingMode: 'manual', embeddingProvider: 'gemini' }), ['gemini']);
   });
@@ -91,10 +94,10 @@ describe('a manual choice never silently substitutes another provider', () => {
 describe('mode gating', () => {
   test("a provider named without manual mode does not pin the chain", () => {
     // 'auto' means "you decide" — a stale provider field must not silently pin.
-    assert.deepEqual(names({ ...ALL, embeddingMode: 'auto', embeddingProvider: 'gemini' }), ['natively', 'custom', 'openai', 'gemini', 'ollama']);
+    assert.deepEqual(names({ ...ALL, embeddingMode: 'auto', embeddingProvider: 'gemini' }), HERE);
   });
 
   test('manual mode with no provider named falls back to the chain', () => {
-    assert.deepEqual(names({ ...ALL, embeddingMode: 'manual' }), ['natively', 'custom', 'openai', 'gemini', 'ollama']);
+    assert.deepEqual(names({ ...ALL, embeddingMode: 'manual' }), HERE);
   });
 });

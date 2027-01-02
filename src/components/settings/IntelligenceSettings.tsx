@@ -169,7 +169,7 @@ const FlagRowView: React.FC<{ row: FlagRow; onToggle: (row: FlagRow) => void }> 
     />
   );
 };
-interface HindsightCfg { baseUrl: string; hasApiKey: boolean; autoStart: boolean; serverCommand: string; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean }
+interface HindsightCfg { baseUrl: string; hasApiKey: boolean; autoStart: boolean; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean }
 
 // Inline copyable command/snippet — Companion's pairing-link field and its Copy button. Used in
 // the Hindsight setup card so a non-technical user can grab the install / launch /
@@ -1070,7 +1070,7 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
                     <div className="min-w-0">
                       <p className="settings-title text-text-primary">{t('Start memory server automatically at launch')}</p>
                       <p className="text-xs text-text-secondary mt-0.5">
-                        {t('Starts the companion with Natively and passes it your AI provider key.')}
+                        {t('Starts the companion with Natively and hands it the keys of the AI providers you approved. It is a program of its own, outside the network policy.')}
                       </p>
                     </div>
                     <SettingsSwitch

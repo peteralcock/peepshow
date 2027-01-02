@@ -15,6 +15,7 @@ import { probeNinerouterEmbeddingDimensions } from './ninerouterEmbeddingModels'
 import { NinerouterEmbeddingProvider } from './providers/NinerouterEmbeddingProvider';
 import { probeVoyageEmbeddingDimensions } from './voyageEmbeddingModels';
 import { STATIC_EMBEDDING_MODELS } from './embeddingCatalog';
+import { keyFromEnv } from '../utils/keyFromEnv';
 
 /**
  * Models whose default output width this app has verified against the provider,
@@ -85,11 +86,7 @@ export interface AppAPIConfig {
   voyageKey?: string;
   voyageEmbeddingModel?: string;
   voyageEmbeddingDims?: number;
-  /**
-   * Natively API key. Routed FIRST when present: this is the managed embedding
-   * tier, and until it was wired up a Natively customer silently fell through to
-   * Ollama or the bundled MiniLM model.
-   */
+  /** Natively API key: the managed embedding tier. */
   nativelyApiKey?: string;
   /** Required when nativelyApiKey is the trial sentinel — trials auth by token. */
   nativelyTrialToken?: string;
@@ -102,8 +99,8 @@ export interface AppAPIConfig {
   geminiEmbeddingDims?: number;
   /**
    * An EXPLICIT provider choice from Settings. When mode is 'manual' and a
-   * provider is named, that provider is the only candidate — the automatic
-   * priority chain is bypassed entirely.
+   * provider is named, that provider is the only candidate. Without it, only a
+   * server on this computer is used (see needsNoChoice).
    */
   embeddingMode?: 'auto' | 'manual';
   embeddingProvider?: string;
@@ -136,6 +133,17 @@ export interface EmbeddingResolution {
    */
   demotedPinned: IEmbeddingProvider | null;
 }
+
+/**
+ * The providers used without being chosen in Settings: servers on this computer.
+ * Whoever makes the vectors is sent the text of every stored meeting, 15 seconds
+ * after the start. A key saved for answers, whose address was approved for
+ * answers, is no request for that (2027-01-02).
+ */
+const needsNoChoice = (name: string, config: AppAPIConfig): boolean => {
+  const url = name === 'ollama' ? config.ollamaUrl || 'http://localhost:11434' : name === 'custom' ? config.customEmbeddingUrl || '' : '';
+  return LOOPBACK_HOSTS.has(hostnameOf(url.trim()));
+};
 
 /** The account has nothing left: an answer, not an outage. */
 const isOutOfCredits = (provider: IEmbeddingProvider): boolean =>
@@ -183,8 +191,8 @@ export class EmbeddingProviderResolver {
   /**
    * Assemble the ordered, de-duped Gemini key pool for embedding rotation:
    *   config.geminiKeys[]  →  config.geminiKey  →  env GEMINI_API_KEY(_2.._6) / GOOGLE_API_KEY
-   * Env keys are included so a packaged app (which may only have process env) still
-   * gets rotation, and so the mission's multi-key .env is used automatically.
+   * Env keys are included so the multi-key .env of a project folder is used
+   * automatically. An installed app takes none from there.
    */
   static buildGeminiKeyPool(config: AppAPIConfig): string[] {
     const pool: string[] = [];
@@ -193,7 +201,7 @@ export class EmbeddingProviderResolver {
     add(config.geminiKey);
     if (!config.explicitKeyManagement) {
       for (const name of ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4', 'GEMINI_API_KEY_5', 'GEMINI_API_KEY_6', 'GOOGLE_API_KEY']) {
-        add(process.env[name]);
+        add(keyFromEnv(name));
       }
     }
     return [...new Set(pool)];
@@ -210,8 +218,8 @@ export class EmbeddingProviderResolver {
    * LocalEmbeddingProvider is deliberately NOT in this list — it is the terminal
    * fallback and is never probed (probing loads the MiniLM ONNX model).
    */
-  static buildCandidates(config: AppAPIConfig, opts?: { quiet?: boolean }): IEmbeddingProvider[] {
-    return EmbeddingProviderResolver.buildCandidatesWithScope(config, opts).candidates;
+  static buildCandidates(config: AppAPIConfig): IEmbeddingProvider[] {
+    return EmbeddingProviderResolver.buildCandidatesWithScope(config).candidates;
   }
 
   /**
@@ -220,12 +228,9 @@ export class EmbeddingProviderResolver {
    * builder means the ordering resolve() actually uses is the ordering the
    * tests assert — two copies is exactly how priority silently drifts.
    */
-  private static buildCandidatesWithScope(config: AppAPIConfig, opts?: { quiet?: boolean }): { candidates: IEmbeddingProvider[]; embeddingsDenied: boolean } {
+  private static buildCandidatesWithScope(config: AppAPIConfig): { candidates: IEmbeddingProvider[]; embeddingsDenied: boolean } {
     const candidates: IEmbeddingProvider[] = [];
     let embeddingsDenied = false;
-    // `quiet` is for callers that only read the order (the startup Ollama
-    // check): the pipeline's own resolve already printed these warnings once.
-    const warn = (...args: unknown[]) => { if (!opts?.quiet) console.warn(...args); };
 
     /** Add a cloud provider unless the scope policy forbids sending embeddings there. */
     const pushScoped = (scopeName: string, make: () => IEmbeddingProvider) => {
@@ -235,7 +240,7 @@ export class EmbeddingProviderResolver {
       } catch (error) {
         if (error instanceof ProviderScopeError) {
           embeddingsDenied = true;
-          warn('[ScopeFallback] embeddings denied for cloud; routing to Ollama');
+          console.warn('[ScopeFallback] embeddings denied for cloud; routing to Ollama');
         } else {
           throw error;
         }
@@ -287,7 +292,7 @@ export class EmbeddingProviderResolver {
       } else {
         // Same rule as Ollama: no measured width means NO candidate. Guessing
         // stamps a wrong space key over the vectors.
-        warn(
+        console.warn(
           `[EmbeddingProviderResolver] Custom endpoint model '${customModel}' has no measured dimensions `
           + `(got ${String(customDims)}) — skipping it rather than assuming a width.`
         );
@@ -305,7 +310,7 @@ export class EmbeddingProviderResolver {
           apiKey: config.voyageKey!, model: voyModel, dimensions: voyDims,
         }));
       } else {
-        warn(
+        console.warn(
           `[EmbeddingProviderResolver] Voyage model '${voyModel}' has no measured dimensions `
           + `(got ${String(voyDims)}) — skipping it rather than assuming a width.`
         );
@@ -328,7 +333,7 @@ export class EmbeddingProviderResolver {
         // it bites hardest here, because /v1/models/info reports no width for 5
         // of the 6 models a stock instance serves, so "unmeasured" is the normal
         // starting state rather than an edge case.
-        warn(
+        console.warn(
           `[EmbeddingProviderResolver] 9Router model '${nrModel}' has no measured dimensions `
           + `(got ${String(nrDims)}) — skipping it rather than assuming a width.`
         );
@@ -347,7 +352,7 @@ export class EmbeddingProviderResolver {
       } else {
         // Same rule as Ollama and the custom endpoint: no measured width means NO
         // candidate. Guessing stamps a wrong space key over real vectors.
-        warn(
+        console.warn(
           `[EmbeddingProviderResolver] OpenRouter model '${orModel}' has no measured dimensions `
           + `(got ${String(orDims)}) — skipping it rather than assuming a width.`
         );
@@ -364,7 +369,7 @@ export class EmbeddingProviderResolver {
       || KNOWN_DEFAULT_WIDTH_MODELS.has(openaiModel)
       || (typeof config.openaiEmbeddingDims === 'number' && config.openaiEmbeddingDims > 0);
     if (config.openaiKey && !openaiWidthKnown) {
-      warn(
+      console.warn(
         `[EmbeddingProviderResolver] OpenAI model '${openaiModel}' has no measured dimensions `
         + `(got ${String(config.openaiEmbeddingDims)}) — skipping it rather than assuming a width.`
       );
@@ -406,7 +411,7 @@ export class EmbeddingProviderResolver {
         // 4096-d model written under a 768-d space key produces an index that
         // compares as noise with no error anywhere; having no Ollama provider
         // (and falling through to the next one) is strictly recoverable.
-        warn(
+        console.warn(
           `[EmbeddingProviderResolver] Ollama model '${ollamaModel}' has no measured dimensions `
           + `(got ${String(dims)}) — skipping it rather than guessing a width and stamping a wrong embedding space.`
         );
@@ -432,7 +437,7 @@ export class EmbeddingProviderResolver {
       return { candidates: candidates.filter(c => c.name === chosen), embeddingsDenied };
     }
 
-    return { candidates, embeddingsDenied };
+    return { candidates: candidates.filter(c => needsNoChoice(c.name, config)), embeddingsDenied };
   }
 
   private static async probeAvailable(provider: IEmbeddingProvider): Promise<ProbeOutcome> {
@@ -604,7 +609,7 @@ export class EmbeddingProviderResolver {
     // endpoint paid up to ~55s of serial timeouts on every app start AND every
     // set-config (which awaits initializeEmbeddings, blocking the IPC reply).
     const pinned = config.embeddingMode === 'manual' ? (config.embeddingProvider || '') : '';
-    const wanted = (name: string) => !pinned || pinned === name;
+    const wanted = (name: string) => pinned ? pinned === name : needsNoChoice(name, config);
     const [ollamaCfg, customCfg, orCfg, voyCfg, nrCfg] = await Promise.all([
       wanted('ollama') ? EmbeddingProviderResolver.withMeasuredOllamaDims(config) : config,
       wanted('custom') ? EmbeddingProviderResolver.withMeasuredCustomDims(config) : config,

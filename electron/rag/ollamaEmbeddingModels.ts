@@ -10,6 +10,8 @@
 // nonsense with no error anywhere, which is precisely what embeddingSpace.ts was
 // written to prevent.
 
+import { modelsRunByOllama } from '../llm/ollamaCloudModels';
+
 const PROBE_TIMEOUT_MS = 15_000;
 const LIST_TIMEOUT_MS = 5_000;
 
@@ -72,7 +74,7 @@ export async function listOllamaEmbeddingModels(baseUrl: string): Promise<Ollama
     const res = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/tags`, { signal: withTimeout(LIST_TIMEOUT_MS) });
     if (!res.ok) return [];
     const data: any = await res.json();
-    names = (data?.models || []).map((m: any) => m?.name).filter((n: any): n is string => typeof n === 'string');
+    names = modelsRunByOllama((data?.models || []).filter((m: any) => typeof m?.name === 'string'));
   } catch { return []; }
 
   const base = baseUrl.replace(/\/+$/, '');

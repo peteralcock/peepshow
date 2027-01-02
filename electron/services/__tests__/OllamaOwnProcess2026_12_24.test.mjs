@@ -29,6 +29,7 @@ const started = [];
 cp.spawn = (file, args, options) => {
   if (!(args || []).includes('serve')) return realSpawn(file, args, options);
   const child = realSpawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { ...options, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  child.givenEnv = options?.env;
   started.push(child);
   return child;
 };
@@ -60,6 +61,15 @@ test('asked for again while it runs, the Ollama this app started is still stoppe
   assert.equal(manager.getIsAppManaged(), true, 'it was disowned here');
   manager.stop();
   assert.ok(await gone(pid), 'still running after the quit');
+});
+
+// Ollama's cloud models answer on this computer's address, where the network
+// policy cannot tell them from local ones (2027-01-02).
+test('the Ollama this app starts has its cloud turned off, and keeps the rest of the environment', async () => {
+  await ask('startup-selected', 'qwen');
+  const { givenEnv } = started[0];
+  assert.equal(givenEnv?.OLLAMA_NO_CLOUD, '1');
+  assert.equal(givenEnv?.PATH, process.env.PATH);
 });
 
 test('an Ollama the user runs is not ours and is left alone', async () => {

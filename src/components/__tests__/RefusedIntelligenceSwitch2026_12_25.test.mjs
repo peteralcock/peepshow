@@ -33,7 +33,7 @@ test('a memory server that could not be saved is not "Applied", and what was typ
   let refused = true;
   const app = await loadReal(`export { IntelligenceSettings } from './src/components/settings/IntelligenceSettings';`, { api: {
     getIntelligenceFlags: async () => [],
-    getHindsightConfig: async () => ({ baseUrl: 'http://localhost:8888', hasApiKey: false, autoStart: false, serverCommand: '', llmProvider: '', available: false, mode: 'local', synthetic: true, explicitlyDisabled: false, authFailed: false }),
+    getHindsightConfig: async () => ({ baseUrl: 'http://localhost:8888', hasApiKey: false, autoStart: false, llmProvider: '', available: false, mode: 'local', synthetic: true, explicitlyDisabled: false, authFailed: false }),
     setHindsightConfig: async () => (refused ? { success: false, error: 'settings_store_degraded' } : { success: true, healthy: false }),
   } });
   const page = await app.mount(app.IntelligenceSettings, {});

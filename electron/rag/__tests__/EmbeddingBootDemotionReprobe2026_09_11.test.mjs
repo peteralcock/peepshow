@@ -61,27 +61,29 @@ describe('resolveWithDemotion names the pinned provider that failed transiently'
   });
   // Until 2026-12-25 nothing was handed back in auto mode, which is the default:
   // opened before the network was there, the app stayed on the bundled model.
+  // Since 2027-01-02 only a server on this computer is used without being chosen.
+  const auto = { embeddingMode: 'auto', customEmbeddingUrl: 'http://localhost:1234/v1', customEmbeddingModel: 'bge-m3', customEmbeddingDims: 1024 };
   test('auto mode: the first provider that could not be reached is handed back', async () => {
-    const auto = { embeddingMode: 'auto', nativelyApiKey: 'nk_test_key_1234567890', openaiKey: 'sk-test' };
-    const restore = withProbe({ natively: 'transient', openai: 'transient' });
+    const restore = withProbe({ custom: 'transient', ollama: 'transient' });
     try {
       const r = await EmbeddingProviderResolver.resolveWithDemotion(auto);
       assert.equal(r.provider.name, 'local');
-      assert.equal(r.demotedPinned?.name, 'natively');
+      assert.equal(r.demotedPinned?.name, 'custom');
     } finally { restore(); }
-    const second = withProbe({ natively: 'transient', openai: 'available' });
+    const second = withProbe({ custom: 'transient', ollama: 'available' });
     try {
       const r = await EmbeddingProviderResolver.resolveWithDemotion(auto);
-      assert.equal(r.provider.name, 'openai', 'the next one that answers stands in');
-      assert.equal(r.demotedPinned?.name, 'natively');
+      assert.equal(r.provider.name, 'ollama', 'the next one that answers stands in');
+      assert.equal(r.demotedPinned?.name, 'custom');
     } finally { second(); }
   });
-  test('auto mode: a refused key and a used-up allowance are nothing to wait for', async () => {
-    const auto = { embeddingMode: 'auto', nativelyApiKey: 'nk_test_key_1234567890' };
-    const restore = withProbe({ natively: 'permanent' });
+  test('auto mode: a refused key is nothing to wait for', async () => {
+    const restore = withProbe({ custom: 'permanent' });
     try {
       assert.equal((await EmbeddingProviderResolver.resolveWithDemotion(auto)).demotedPinned, null);
     } finally { restore(); }
+  });
+  test('a used-up allowance is asked about once, and a chosen provider is waited for', async () => {
     // The server's own answer, through the real probe.
     const { fetch: realFetch } = globalThis;
     const { log, warn } = console;
@@ -93,7 +95,7 @@ describe('resolveWithDemotion names the pinned provider that failed transiently'
     };
     console.log = console.warn = () => {};
     try {
-      assert.equal((await EmbeddingProviderResolver.resolveWithDemotion(auto)).demotedPinned, null);
+      assert.equal((await EmbeddingProviderResolver.resolveWithDemotion(pinnedNatively)).demotedPinned?.name, 'natively');
       assert.equal(asked, 1, 'and it is asked once');
     } finally { globalThis.fetch = realFetch; Object.assign(console, { log, warn }); }
   });

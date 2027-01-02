@@ -759,7 +759,7 @@ export const EmbeddingSettings: React.FC<EmbeddingSettingsProps> = ({ renderPart
             setEndpointSaved(true);
             setTimeout(() => setEndpointSaved(false), 3000);
             if (endpointDraft.trim() && !r.reachable) {
-                setEndpointNote(t('Saved, but no embedding models were found there. Check the server is running and serving an embeddings API.'));
+                setEndpointNote(r.message || t('Saved, but no embedding models were found there. Check the server is running and serving an embeddings API.'));
             }
             await refresh();
         } finally { setEndpointSaving(false); }

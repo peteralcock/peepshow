@@ -15,6 +15,7 @@
 // A plain constant module — no singletons, so this is safe as a top-level
 // import despite the note above about esbuild inlining a second copy of each.
 import { TRIAL_SENTINEL_KEY } from '../../config/constants';
+import { keyFromEnv } from '../../utils/keyFromEnv';
 import { modelToSend } from '../telemetry/userRunAi.mjs';
 
 export type RerankerProvider = 'local' | 'natively' | 'openrouter' | 'jina' | 'voyage' | 'custom';
@@ -255,8 +256,8 @@ export function readHostedApiKey(provider: RerankerProvider): string | undefined
       // the real situation and costs no network call.
       if (key && key !== TRIAL_SENTINEL_KEY) return key;
     } catch { /* fall through to env */ }
-    const env = (process.env.NATIVELY_API_KEY || '').trim();
-    return env && env !== TRIAL_SENTINEL_KEY ? env : undefined;
+    const env = keyFromEnv('NATIVELY_API_KEY');
+    return env !== TRIAL_SENTINEL_KEY ? env : undefined;
   }
   if (provider === 'jina') {
     try {
@@ -265,8 +266,7 @@ export function readHostedApiKey(provider: RerankerProvider): string | undefined
       const stored = CredentialsManager.getInstance().getJinaApiKey?.();
       if (stored && stored.trim()) return stored.trim();
     } catch { /* fall through to env */ }
-    const env = (process.env.JINA_API_KEY || '').trim();
-    return env || undefined;
+    return keyFromEnv('JINA_API_KEY');
   }
   if (provider === 'voyage') {
     // The SAME credential the Voyage embedding provider uses — one vendor, one
@@ -332,8 +332,7 @@ export function readOpenRouterApiKey(): string | undefined {
     if (stored && stored.trim()) return stored.trim();
   } catch { /* fall through to env */ }
   // The same OPENROUTER_API_KEY the rest of the app uses. One credential, not two.
-  const env = (process.env.OPENROUTER_API_KEY || '').trim();
-  return env || undefined;
+  return keyFromEnv('OPENROUTER_API_KEY');
 }
 
 /**

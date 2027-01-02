@@ -1,13 +1,10 @@
 // electron/rag/__tests__/OllamaBootstrapGate2026_11_21.test.mjs
 //
-// Startup's Ollama embeddings bootstrap spawns `ollama serve` and pulls
-// nomic-embed-text when it is missing. Its guard skipped only for an OpenAI or
-// Gemini key, so a user on the Natively API alone got Ollama started on every
-// launch (seen 2026-11-21 in a dev launch with only a Natively key: `ollama
-// serve` was a child of the app although embeddings ran on Natively).
-//
-// The gate decides from settings and the resolver's real candidate order (no
-// probing, no network, no waiting on the pipeline).
+// Startup's Ollama embeddings bootstrap spawns `ollama serve` and has it pull
+// nomic-embed-text (274 MB) when it is missing. Ollama is another process, so
+// the outbound policy does not see that download. On a first launch with
+// nothing set up it ran whenever Ollama was installed (2027-01-02); now only
+// a user who chose Ollama embeddings in Settings gets it.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,62 +14,23 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (f) => pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/rag', f)).href;
-const { EmbeddingProviderResolver } = await import(dist('EmbeddingProviderResolver.js'));
 const { ollamaBootstrapSkipReason } = await import(dist('ollamaBootstrapGate.js'));
 
 const OLLAMA = 'http://localhost:11434';
-const skip = (config, hasCloudEmbeddingKey = false) => ollamaBootstrapSkipReason({
-  config: { ollamaUrl: OLLAMA, ...config },
-  buildCandidates: EmbeddingProviderResolver.buildCandidates,
-  hasCloudEmbeddingKey,
-});
-const NATIVELY = { nativelyApiKey: 'natively_sk_test' };
+const skip = (config) => ollamaBootstrapSkipReason({ ollamaUrl: OLLAMA, ...config });
 
-describe('providers that come before Ollama skip the bootstrap', () => {
-  test('a Natively key alone (the reported case)', () => {
-    assert.match(skip(NATIVELY), /^natively embeddings come before Ollama$/);
+describe('Ollama is started, and its model fetched, only for someone who chose it', () => {
+  test('chosen in Settings, whatever else is set up', () => {
+    assert.equal(skip({ embeddingMode: 'manual', embeddingProvider: 'ollama' }), undefined);
+    assert.equal(skip({ embeddingMode: 'manual', embeddingProvider: 'ollama', openaiKey: 'sk-test' }), undefined);
   });
-  test('a trial with its token', () => {
-    assert.match(skip({ nativelyApiKey: '__trial__', nativelyTrialToken: 'trial-token' }), /^natively /);
-  });
-  test('an OpenAI or Gemini key (the existing rule)', () => {
-    assert.equal(skip({}, true), 'a cloud embedding provider is configured');
-  });
-});
-
-describe('a provider chosen in Settings decides first', () => {
-  test('Ollama chosen by hand bootstraps, even with an OpenAI key (review 2026-11-21)', () => {
-    assert.equal(skip({ ...NATIVELY, openaiKey: 'sk-test', embeddingMode: 'manual', embeddingProvider: 'ollama' }, true), undefined);
-  });
-  test('Natively chosen by hand skips, whatever the network does at launch', () => {
-    assert.match(skip({ ...NATIVELY, embeddingMode: 'manual', embeddingProvider: 'natively' }), /natively embeddings are chosen in Settings/);
-  });
-  test('a provider whose width is not measured yet still skips (no candidate is built for it)', () => {
-    assert.match(skip({ openrouterKey: 'or-key', embeddingMode: 'manual', embeddingProvider: 'openrouter', openrouterEmbeddingModel: 'x' }), /openrouter/);
-  });
-  test('the built-in local model chosen by hand skips: Ollama would never be used', () => {
-    assert.match(skip({ embeddingMode: 'manual', embeddingProvider: 'local' }), /local embeddings are chosen/);
-  });
-});
-
-describe('Ollama first, or no candidate: bootstrap as before', () => {
-  test('no key at all', () => {
-    assert.equal(skip({}), undefined);
-  });
-  test('a trial sentinel without its token cannot authenticate', () => {
-    assert.equal(skip({ nativelyApiKey: '__trial__' }), undefined);
-  });
-  test('a privacy setting that keeps embeddings on the device', () => {
-    assert.equal(skip({ ...NATIVELY, providerDataScopes: { embeddings: false } }), undefined);
-  });
-});
-
-test('the order check is quiet: the pipeline already printed its warnings', (t) => {
-  const warn = t.mock.method(console, 'warn', () => {});
-  skip({ ...NATIVELY, providerDataScopes: { embeddings: false } });
-  assert.equal(warn.mock.callCount(), 0);
-  EmbeddingProviderResolver.buildCandidates({ ollamaUrl: OLLAMA, ...NATIVELY, providerDataScopes: { embeddings: false } });
-  assert.equal(warn.mock.callCount(), 1, 'the default call still warns');
+  for (const [name, config] of Object.entries({
+    'nothing set up (a first launch)': {},
+    'automatic, with Ollama picked earlier': { embeddingMode: 'auto', embeddingProvider: 'ollama' },
+    'an OpenAI key': { openaiKey: 'sk-test' },
+    'embeddings kept on the device': { providerDataScopes: { embeddings: false } },
+    'the built-in model chosen': { embeddingMode: 'manual', embeddingProvider: 'local' },
+  })) test(`${name}: left alone`, () => assert.match(skip(config), /not chosen in Settings/));
 });
 
 describe('main.ts wiring', () => {
@@ -80,13 +38,11 @@ describe('main.ts wiring', () => {
   const start = src.indexOf('private async bootstrapOllamaEmbeddings()');
   const body = src.slice(start, src.indexOf('private initializeRAGManager', start));
 
-  test('the gate runs before spawning, inside the guard whose errors fall through', () => {
-    const gate = body.indexOf('ollamaBootstrapSkipReason({');
+  test('the gate runs first, and when it cannot tell, nothing is started', () => {
+    const gate = body.indexOf('ollamaBootstrapSkipReason(buildEmbeddingConfig())');
     assert.ok(start > 0 && gate > 0);
-    assert.ok(gate < body.indexOf('} catch (guardErr'), 'gate is inside the guard try');
     assert.ok(gate < body.indexOf('new OllamaBootstrap()'), 'gate runs before the spawn');
-    assert.doesNotMatch(body.slice(0, gate), /if \(hasCloudEmbeddingKey\)/, 'the key check no longer returns before the gate');
-    assert.doesNotMatch(body, /waitForReady/, 'the decision never waits on the pipeline');
+    assert.doesNotMatch(body.slice(0, gate), /\n {8}try \{/, 'no inner try: an error ends the whole bootstrap');
   });
 
   test('after the model pull the pipeline is re-resolved, not skipped as unchanged', () => {

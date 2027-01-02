@@ -30,13 +30,16 @@ const { EmbeddingProviderResolver } = await import(pathToFileURL(modPath).href);
 const names = (c) => EmbeddingProviderResolver.buildCandidates(c).map(p => p.name);
 
 const NR = {
+  // Chosen in Settings: without that only a server on this computer is used.
+  embeddingMode: 'manual',
+  embeddingProvider: 'ninerouter',
   ninerouterBaseUrl: 'http://localhost:20128/v1',
   ninerouterKey: 'sk-test',
   ninerouterEmbeddingModel: 'gemini/gemini-embedding-001',
   ninerouterEmbeddingDims: 3072,
 };
 
-describe('9Router joins the candidate chain', () => {
+describe('9Router, chosen in Settings', () => {
   test('a configured, MEASURED model produces a candidate', () => {
     assert.ok(names(NR).includes('ninerouter'));
   });

@@ -158,12 +158,10 @@ export interface AppSettings {
     codexCliModelReasoningEffort?: 'none' | 'low' | 'medium' | 'high' | 'xhigh';
     // Hindsight long-term memory server (optional, user-provisioned sidecar — Cloud OR
     // local). baseUrl empty by default → feature off. Env (HINDSIGHT_BASE_URL) overrides
-    // these for dev. apiKey only for Hindsight Cloud. autoStart/serverCommand reserved for
-    // the deferred auto-spawn follow-up (auto-start-when-installed, like Ollama).
+    // these for dev. apiKey only for Hindsight Cloud. autoStart: start the local server at launch.
     hindsightBaseUrl?: string;
     hindsightApiKey?: string;
     hindsightAutoStart?: boolean;
-    hindsightServerCommand?: string;
     hindsightLlmProvider?: string;
     // Explicit opt-out sentinel for "I do not want Hindsight at all". Distinct from
     // "hindsightBaseUrl is empty" — that condition means "user hasn't configured yet"

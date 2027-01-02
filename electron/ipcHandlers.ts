@@ -10057,7 +10057,6 @@ export function initializeIpcHandlers(appState: AppState): void {
         // and the first save of that card then PERSISTED `true` without the user
         // ever touching the switch (2026-09-25).
         autoStart: sm.get('hindsightAutoStart') === true,
-        serverCommand: String(sm.get('hindsightServerCommand') || ''),
         llmProvider: String(sm.get('hindsightLlmProvider') || ''),
         mode: cfg?.mode || 'local',
         synthetic: Boolean(cfg?.synthetic),
@@ -10067,14 +10066,14 @@ export function initializeIpcHandlers(appState: AppState): void {
       };
     } catch (e: any) {
       console.warn('[HindsightConfig] get failed:', e?.message);
-      return { baseUrl: 'http://localhost:8888', hasApiKey: false, autoStart: true, serverCommand: '', llmProvider: '', mode: 'local' as const, synthetic: true, explicitlyDisabled: false, available: false, authFailed: false };
+      return { baseUrl: 'http://localhost:8888', hasApiKey: false, autoStart: true, llmProvider: '', mode: 'local' as const, synthetic: true, explicitlyDisabled: false, available: false, authFailed: false };
     }
   });
 
-  safeHandle('hindsight-config:set', async (_, cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; serverCommand?: string; llmProvider?: string; enableMemory?: boolean }) => {
+  safeHandle('hindsight-config:set', async (_, cfg: { baseUrl?: string; apiKey?: string; autoStart?: boolean; llmProvider?: string; enableMemory?: boolean }) => {
     try {
       const sm = SettingsManager.getInstance();
-      // R-24: this handler writes up to six keys. A refused write must not be
+      // R-24: this handler writes up to five keys. A refused write must not be
       // reported as success, and must not go on to start() a server against
       // config that was never persisted. Collect the outcomes and fail as one.
       let persisted = true;
@@ -10084,7 +10083,6 @@ export function initializeIpcHandlers(appState: AppState): void {
       // field — the documented blank-key-on-resave gotcha). Only write a non-empty value.
       if (typeof cfg?.apiKey === 'string' && cfg.apiKey.trim()) put('hindsightApiKey', cfg.apiKey.trim());
       if (typeof cfg?.autoStart === 'boolean') put('hindsightAutoStart', cfg.autoStart);
-      if (typeof cfg?.serverCommand === 'string') put('hindsightServerCommand', cfg.serverCommand.trim());
       if (typeof cfg?.llmProvider === 'string') put('hindsightLlmProvider', cfg.llmProvider.trim());
       // Saving ANY config reverses the explicit-opt-out sentinel. The user is engaging
       // with Hindsight again — the override should not silently re-apply.
@@ -10944,7 +10942,9 @@ export function initializeIpcHandlers(appState: AppState): void {
     try {
       const { EmbeddingProviderResolver } = require('./rag/EmbeddingProviderResolver');
       const { buildEmbeddingConfig } = require('./rag/embeddingConfigIdentity');
-      const base = buildEmbeddingConfig();
+      // For this one request the provider counts as chosen: without a choice the
+      // resolver offers none that is not on this computer.
+      const base = buildEmbeddingConfig(choice?.provider ? { embeddingMode: 'manual', embeddingProvider: choice.provider } : {});
       // Apply the requested model for EVERY provider, not just Ollama. The panel
       // sends the row's model id; honouring it for one provider meant Test either
       // reported "not configured" for a freshly-keyed Voyage/OpenRouter/custom
@@ -11040,6 +11040,15 @@ export function initializeIpcHandlers(appState: AppState): void {
         cloudBlocked: SM.getInstance().get('providerDataScopes')?.embeddings === false,
       }));
       if (!verdict.ok) return { success: false, error: verdict.error, message: verdict.message };
+      // Nor one whose address the network policy refuses: it would be stored,
+      // and nothing indexed from then on.
+      const address = {
+        openai: 'https://api.openai.com', gemini: 'https://generativelanguage.googleapis.com',
+        voyage: 'https://api.voyageai.com', openrouter: 'https://openrouter.ai',
+        custom: SM.getInstance().get('customEmbeddingEndpoint'), ninerouter: cmGuard.getNinerouterBaseURL?.(),
+      }[next.provider as string];
+      const refused = address && outboundRefusal(address);
+      if (refused) return { success: false, error: 'address_refused', message: refused.message };
     }
     const { SettingsManager } = require('./services/SettingsManager');
     const settings = SettingsManager.getInstance();
@@ -11267,6 +11276,7 @@ export function initializeIpcHandlers(appState: AppState): void {
       // Distinguish "not reachable / not an embeddings server" from "saved fine
       // but you have not picked a model yet".
       reachable: models.length > 0,
+      message: normalized ? outboundRefusal(normalized)?.message : undefined,
     };
   });
 

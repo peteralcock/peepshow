@@ -3158,45 +3158,15 @@ export class AppState {
   private async bootstrapOllamaEmbeddings() {
     this._ollamaBootstrapPromise = (async () => {
       try {
-        // SKIP when a cloud embedding provider is already available. Pulling the
-        // 274MB `nomic-embed-text` on first launch is pure waste for users who
-        // have an OpenAI/Gemini key (the RAG pipeline resolves to that cloud
-        // provider anyway), and the background pull was racing the ModelSelector
-        // window's forceRestartOllama `kill -9` — leaving a "Setting up AI
-        // memory… 0%" pill stuck forever. Only bootstrap Ollama embeddings when
-        // there is NO cloud key, i.e. Ollama is genuinely the intended provider.
-        try {
-          const { CredentialsManager } = require('./services/CredentialsManager');
-          const cm = CredentialsManager.getInstance();
-          const hasCloudEmbeddingKey =
-            !!(cm.getOpenaiApiKey() || process.env.OPENAI_API_KEY) ||
-            !!(cm.getGeminiApiKey() || process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY);
-          // The key check alone missed the Natively key and a trial: a
-          // Natively-only user got `ollama serve` (and the model pull) on every
-          // launch. It also overrode a hand-picked Ollama for users with an
-          // OpenAI or Gemini key.
-          const { EmbeddingProviderResolver } = require('./rag/EmbeddingProviderResolver');
-          const { ollamaBootstrapSkipReason } = require('./rag/ollamaBootstrapGate');
-          const skipReason = ollamaBootstrapSkipReason({
-            config: buildEmbeddingConfig(),
-            buildCandidates: EmbeddingProviderResolver.buildCandidates,
-            hasCloudEmbeddingKey,
-          });
-          if (skipReason) {
-            console.log(`[AppState] Skipping Ollama embeddings bootstrap — ${skipReason}.`);
-            return;
-          }
-        } catch (guardErr: any) {
-          // Credential or settings lookup failed — fall through and attempt the bootstrap.
-          console.warn('[AppState] Ollama bootstrap guard failed (non-fatal):', guardErr?.message);
+        const { ollamaBootstrapSkipReason } = require('./rag/ollamaBootstrapGate') as typeof import('./rag/ollamaBootstrapGate');
+        const skipReason = ollamaBootstrapSkipReason(buildEmbeddingConfig());
+        if (skipReason) {
+          console.log(`[AppState] Skipping Ollama embeddings bootstrap: ${skipReason}.`);
+          return;
         }
 
-        // PHASE-2C: capability resolver — even when no cloud key is
-        // configured, the user may have explicitly disabled Ollama (or
-        // configured a non-Ollama local provider). Without this gate, a fresh
-        // install's `spawn ollama` is wasted work that fills the log with
-        // ENOENT noise and can race the ModelSelector force-restart path.
-        // Only attempt to bootstrap when the user has not opted out.
+        // PHASE-2C: the user may also have switched the bootstrap off.
+        // Only attempt it when they have not opted out.
         try {
           const { SettingsManager } = require('./services/SettingsManager');
           const settings = SettingsManager.getInstance();

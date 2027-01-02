@@ -1,13 +1,11 @@
 // electron/rag/__tests__/EmbeddingResolverNativelyFirst.test.mjs
 //
-// Provider PRIORITY. Before this, EmbeddingProviderResolver consulted only
-// openaiKey/geminiKey/ollamaUrl — nativelyApiKey was never read at all, so a
-// customer on a Natively key fell through to Ollama or the bundled MiniLM model
-// and got the weakest retrieval in the product while paying for the managed one.
+// When the Natively key makes its provider a candidate. In the official app that
+// key goes first without being chosen; here no hosted provider is used before it
+// is chosen in Settings (2027-01-02, SearchStaysHereUntilChosen).
 //
-// Order is asserted against buildCandidates() rather than resolve(), so the test
-// makes no network calls and cannot pass for the wrong reason (a bogus cloud key
-// failing its probe would let ANY ordering end up selecting Natively).
+// Asserted against buildCandidates() rather than resolve(), so the test makes no
+// network calls and cannot pass for the wrong reason.
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,51 +18,29 @@ const { EmbeddingProviderResolver } = await import(pathToFileURL(modPath).href);
 
 const names = (config) => EmbeddingProviderResolver.buildCandidates(config).map(p => p.name);
 
-describe('candidate ordering', () => {
-  test('Natively is probed FIRST when a Natively key is present', () => {
-    // The user's instruction: "if natively api exists then route through it
-    // first, if it fails follow the chain".
-    const order = names({
-      nativelyApiKey: 'nk_live',
-      openaiKey: 'sk-openai',
-      geminiKey: 'gem-key',
-      ollamaUrl: 'http://localhost:11434',
-    });
-    assert.equal(order[0], 'natively', `expected natively first, got ${order.join(' → ')}`);
+const chosen = { embeddingMode: 'manual', embeddingProvider: 'natively' };
+
+describe('the Natively candidate', () => {
+  test('a Natively key does not put it in front of anything by itself', () => {
+    assert.deepEqual(names({ nativelyApiKey: 'nk_live', openaiKey: 'sk-openai', geminiKey: 'gem-key', ollamaUrl: 'http://localhost:11434' }), ['ollama']);
   });
 
-  test('the rest of the chain is preserved behind it', () => {
-    const order = names({
-      nativelyApiKey: 'nk_live',
-      openaiKey: 'sk-openai',
-      geminiKey: 'gem-key',
-      ollamaUrl: 'http://localhost:11434',
-    });
-    assert.deepEqual(order, ['natively', 'openai', 'gemini', 'ollama']);
-  });
-
-  test('no Natively key means the previous ordering is untouched', () => {
-    const order = names({ openaiKey: 'sk-openai', geminiKey: 'gem-key' });
-    assert.deepEqual(order, ['openai', 'gemini', 'ollama']);
-  });
-
-  test('a Natively key alone still yields a usable candidate', () => {
-    assert.deepEqual(names({ nativelyApiKey: 'nk_live' }), ['natively', 'ollama']);
+  test('chosen, with a key, it is the one candidate', () => {
+    assert.deepEqual(names({ ...chosen, nativelyApiKey: 'nk_live', openaiKey: 'sk-openai' }), ['natively']);
   });
 
   test('a trial sentinel WITHOUT a trial token is not offered as a candidate', () => {
     // The sentinel is not a credential; without the token the provider cannot
     // authenticate, and offering it would just burn a probe before every index.
-    assert.deepEqual(names({ nativelyApiKey: '__trial__' }), ['ollama']);
+    assert.deepEqual(names({ ...chosen, nativelyApiKey: '__trial__' }), []);
   });
 
-  test('a trial sentinel WITH a trial token is offered first', () => {
-    const order = names({ nativelyApiKey: '__trial__', nativelyTrialToken: 'natively_trial_abc' });
-    assert.equal(order[0], 'natively');
+  test('a trial sentinel WITH a trial token is offered', () => {
+    assert.deepEqual(names({ ...chosen, nativelyApiKey: '__trial__', nativelyTrialToken: 'natively_trial_abc' }), ['natively']);
   });
 
   test('an empty Natively key is ignored rather than probed', () => {
-    assert.deepEqual(names({ nativelyApiKey: '   ' }), ['ollama']);
+    assert.deepEqual(names({ ...chosen, nativelyApiKey: '   ' }), []);
   });
 });
 
@@ -73,7 +49,7 @@ describe('space identity', () => {
     // Same model as the direct-Voyage provider now, but a different transport
     // with its own caps and formatting — so still its own space key, and still
     // not one any other provider can produce.
-    const [natively] = EmbeddingProviderResolver.buildCandidates({ nativelyApiKey: 'nk_live' });
+    const [natively] = EmbeddingProviderResolver.buildCandidates({ ...chosen, nativelyApiKey: 'nk_live' });
     assert.equal(natively.space, 'natively:voyage-4:2048');
     assert.equal(natively.dimensions, 2048);
     assert.notEqual(natively.space, 'voyage:voyage-4:2048');
@@ -81,24 +57,18 @@ describe('space identity', () => {
 });
 
 describe('privacy scope policy', () => {
-  test('a policy denying cloud embeddings excludes Natively too', () => {
+  test('a policy denying cloud embeddings excludes Natively too, even when it was chosen', () => {
     // Natively is a CLOUD provider. Being the "managed" tier is not an exemption
-    // from the user's own privacy policy — if OpenAI and Gemini are excluded for
+    // from the user's own privacy policy: if OpenAI and Gemini are excluded for
     // sending content off-device, so is Natively.
-    const order = names({
-      nativelyApiKey: 'nk_live',
-      openaiKey: 'sk-openai',
-      geminiKey: 'gem-key',
-      providerDataScopes: { embeddings: false },
-    });
-    assert.ok(!order.includes('natively'), `natively must be excluded, got ${order.join(' → ')}`);
-    assert.ok(!order.includes('openai'));
-    assert.ok(!order.includes('gemini'));
-    assert.deepEqual(order, ['ollama'], 'only the local-capable provider may remain');
+    const keys = { nativelyApiKey: 'nk_live', openaiKey: 'sk-openai', geminiKey: 'gem-key', providerDataScopes: { embeddings: false } };
+    for (const embeddingProvider of ['natively', 'openai', 'gemini']) {
+      assert.deepEqual(names({ ...keys, embeddingMode: 'manual', embeddingProvider }), [], embeddingProvider);
+    }
+    assert.deepEqual(names(keys), ['ollama'], 'only the local-capable provider may remain');
   });
 
-  test('a permissive policy leaves Natively first', () => {
-    const order = names({ nativelyApiKey: 'nk_live', providerDataScopes: { embeddings: true } });
-    assert.equal(order[0], 'natively');
+  test('a permissive policy leaves the chosen one', () => {
+    assert.deepEqual(names({ ...chosen, nativelyApiKey: 'nk_live', providerDataScopes: { embeddings: true } }), ['natively']);
   });
 });

@@ -104,7 +104,7 @@ export const SETTINGS_NOT_SENT = Object.freeze({
   autoAnswerAcceptedKeyFingerprint: 'made from a key', autoAnswerTrainingConsent: 'auto_answer_sharing says yes or no',
   notesWindowState: LEDGER, guideSurfaceBefore: LEDGER,
   codexCliPath: TYPED, codexCliModel: IN_AI, codexCliTimeoutMs: IN_AI, codexCliSandboxMode: IN_AI, codexCliServiceTier: IN_AI, codexCliModelReasoningEffort: IN_AI,
-  hindsightBaseUrl: TYPED, hindsightApiKey: 'a key', hindsightServerCommand: TYPED, hindsightLlmProvider: TYPED,
+  hindsightBaseUrl: TYPED, hindsightApiKey: 'a key', hindsightLlmProvider: TYPED,
   hindsightMemoryEnabled: IN_FLAGS, hindsightMemoryEnabledExplicit: LEDGER,
   localWhisperModel: IN_SPEECH, userDictionary: 'speech_setup says how many words', localWhisperPerChannelEnabled: IN_SPEECH,
   localWhisperModelMic: IN_SPEECH, localWhisperModelSystem: IN_SPEECH, localCohereSharedWorker: IN_SPEECH,

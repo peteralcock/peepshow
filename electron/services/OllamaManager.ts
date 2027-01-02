@@ -299,6 +299,9 @@ export class OllamaManager {
           detached: false, // Keep attached to app lifecycle
           windowsHide: true, // Hide terminal on Windows
           stdio: 'ignore', // We don't care about its logs
+          // Its cloud models would leave this computer unseen by the network
+          // policy (llm/ollamaCloudModels.ts).
+          env: { ...process.env, OLLAMA_NO_CLOUD: '1' },
         });
         this.ollamaProcess = child;
 

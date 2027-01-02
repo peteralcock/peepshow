@@ -66,6 +66,7 @@ import {
   opencodeRejectsReasoning,
 } from './llm/opencode/errors'
 import { filterOllamaGenerationModels } from "./llm/ollamaGenerationModels"
+import { modelsRunByOllama, ollamaCloudRefusal } from "./llm/ollamaCloudModels"
 import { policyRefusal } from "./security/refusal"
 import { isProviderErrorProse } from "./llm/streamFallbackEngine"
 import {
@@ -4229,6 +4230,8 @@ export class LLMHelper {
       // one reads images itself. A text turn is unchanged, and so is a daemon
       // on another machine (localVisionOverride: the selected model answers).
       const ollamaModel = (images && this.localVisionOverride(imagePaths)) || this.ollamaModel;
+      const refused = ollamaCloudRefusal(ollamaModel);
+      if (refused) throw refused;
 
       const sys = systemPrompt ? this.resolveLocalSystemPrompt(systemPrompt) : TINY_SYSTEM_PROMPT;
       // Per-request hard guard: trim userContent (never sys) until total fits the
@@ -15578,6 +15581,8 @@ let isMultimodal = !!(imagePaths?.length);
     let buffer = '';
     let said = false;
     try {
+      const refused = ollamaCloudRefusal(ollamaModel);
+      if (refused) throw refused;
       const streamBody: any = {
         model: ollamaModel,
         messages,
@@ -16402,7 +16407,7 @@ let isMultimodal = !!(imagePaths?.length);
 
       const data = await response.json();
       if (data && data.models) {
-        return data.models.map((m: any) => m.name);
+        return modelsRunByOllama(data.models);
       }
 
       return [];

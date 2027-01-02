@@ -79,7 +79,7 @@ describe('EmbeddingProviderResolver explicit key-management policy', () => {
     const source = read('electron/rag/EmbeddingProviderResolver.ts');
     assert.match(source, /explicitKeyManagement\?:\s*boolean/, 'AppAPIConfig should expose explicit Settings key-management mode');
     const block = source.slice(source.indexOf('static buildGeminiKeyPool'), source.indexOf('private static async probeAvailable'));
-    assert.match(block, /if\s*\(!config\.explicitKeyManagement\)\s*\{[\s\S]*?process\.env\[name\]/, 'env Gemini keys must be folded in only outside explicit Settings mode');
+    assert.match(block, /if\s*\(!config\.explicitKeyManagement\)\s*\{[\s\S]*?keyFromEnv\(name\)/, 'env Gemini keys must be folded in only outside explicit Settings mode');
   });
 
   test('Settings-triggered Gemini/OpenAI key handlers reinitialize embeddings without OR-ing removed keys with env vars', () => {

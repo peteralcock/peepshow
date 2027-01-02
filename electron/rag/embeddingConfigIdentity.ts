@@ -15,6 +15,7 @@ import { isBundledLocalModelId } from './bundledLocalEmbedding';
 import type { AppAPIConfig } from './EmbeddingProviderResolver';
 import { TRIAL_SENTINEL_KEY } from '../config/constants';
 import { findEmbeddingCatalogModel } from './embeddingModelCatalog';
+import { keyFromEnv } from '../utils/keyFromEnv';
 
 /**
  * The credential reads buildEmbeddingConfig needs. Injectable because esbuild
@@ -148,9 +149,9 @@ export function resolveEmbeddingCredentials(
     has(k) ? (overrides[k] as string | undefined) : fromStore();
 
   const geminiKey = pick('geminiKey', () =>
-    store.getGeminiApiKey() || (explicitKeyManagement ? undefined : (process.env.GOOGLE_API_KEY || process.env.GEMINI_API_KEY)));
+    store.getGeminiApiKey() || (explicitKeyManagement ? undefined : (keyFromEnv('GOOGLE_API_KEY') || keyFromEnv('GEMINI_API_KEY'))));
   const openaiKey = pick('openaiKey', () =>
-    store.getOpenaiApiKey() || (explicitKeyManagement ? undefined : process.env.OPENAI_API_KEY));
+    store.getOpenaiApiKey() || (explicitKeyManagement ? undefined : keyFromEnv('OPENAI_API_KEY')));
   const nativelyApiKey = pick('nativelyApiKey', () => store.getNativelyApiKey());
   const customEmbeddingKey = pick('customEmbeddingKey', () => store.getCustomEmbeddingApiKey?.());
   const openrouterKey = pick('openrouterKey', () => store.getOpenrouterApiKey?.());
@@ -169,7 +170,7 @@ export function resolveEmbeddingCredentials(
   addGemini(geminiKey);
   if (!explicitKeyManagement) {
     for (const n of ['GEMINI_API_KEY', 'GEMINI_API_KEY_2', 'GEMINI_API_KEY_3', 'GEMINI_API_KEY_4', 'GEMINI_API_KEY_5', 'GEMINI_API_KEY_6', 'GOOGLE_API_KEY']) {
-      addGemini(process.env[n]);
+      addGemini(keyFromEnv(n));
     }
   }
 

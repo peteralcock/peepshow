@@ -24,6 +24,9 @@ if [ -f .env ]; then
       GEMINI_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|DEEPSEEK_API_KEY|GROQ_API_KEY|OPENAI_API_BASE|LITELLM_BASE_URL) ;;
       *) continue ;;
     esac
+    # Peepshow started this, and its network policy refuses the provider: the app kept the
+    # key back (HindsightManager.withoutRefusedKeys), so it must not come from here either.
+    case " ${PEEPSHOW_REFUSED_KEYS:-} " in *" $_k "*) continue ;; esac
     if [ -z "${!_k:-}" ]; then
       # strip surrounding quotes from the .env value
       _v="${_v%\"}"; _v="${_v#\"}"; _v="${_v%\'}"; _v="${_v#\'}"
