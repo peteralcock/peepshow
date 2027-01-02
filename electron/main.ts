@@ -1428,6 +1428,7 @@ import { ThemeManager } from "./ThemeManager"
 import { RAGManager } from "./rag/RAGManager"
 import { DatabaseManager } from "./db/DatabaseManager"
 import { observeMeetingDeletes } from "./db/meetingDeleteObservers"
+import { forgetInNotesBackups, writeNotesBackup } from "./services/meeting/notesBackups"
 import { isSpokenSavedLine } from "./intelligence/savedTranscriptOrigin"
 import { buildSummaryTextForSearch } from "./rag/summaryTextForSearch"
 
@@ -2679,6 +2680,11 @@ export class AppState {
       commit: () => require('./services/HindsightManager').HindsightManager.getInstance().meetingsDeleted(target),
       abort: () => {},
     }));
+    // And so do the copies of the notes from before a clean-up.
+    observeMeetingDeletes((target) => ({
+      commit: () => forgetInNotesBackups(path.join(app.getPath('userData'), 'backups'), target),
+      abort: () => {},
+    }));
 
     // Prime the optional Hindsight long-term-memory server health cache (settings/env
     // config; Noop when unconfigured). Fire-and-forget — never blocks startup.
@@ -3237,6 +3243,7 @@ export class AppState {
             ...buildEmbeddingConfig(),
         });
         this.ragManager.setLLMHelper(this.processingHelper.getLLMHelper());
+        this.ragManager.setMeetingKeptProbe(() => this.intelligenceManager.keepsRunningMeeting());
 
         // Modes reference files must use the same initialized EmbeddingPipeline as
         // the main RAG stack. A private, never-initialized pipeline marks every
@@ -13787,11 +13794,7 @@ if (process.env.THINKING_MATRIX === '1') {
         listSummaries: () => db.listMeetingSummaries(),
         replaceDetailedSummary: (id: string, detailed: any) => db.replaceDetailedSummary(id, detailed),
         rekeyNotesRating: (id: string, fromHash: string, toHash: string) => db.rekeyNotesRating(id, fromHash, toHash),
-        backup: (rows: Array<{ id: string; summaryJson: string }>) => {
-          const dir = path.join(app.getPath('userData'), 'backups');
-          fs.mkdirSync(dir, { recursive: true });
-          fs.writeFileSync(path.join(dir, `placeholder-notes-${Date.now()}.json`), JSON.stringify(rows, null, 1));
-        },
+        backup: (rows: Array<{ id: string; summaryJson: string }>) => writeNotesBackup(path.join(app.getPath('userData'), 'backups'), 'placeholder-notes', rows),
       });
       if (changed.length) console.log(`[Main] Removed "empty" placeholders from the saved notes of ${changed.length} meeting(s).`);
     } catch (e: any) {
@@ -13838,11 +13841,7 @@ if (process.env.THINKING_MATRIX === '1') {
           setDoneFor: (name: string) => { settings.set('calendarFirstNameMigratedFor', name); },
           listMentioning: (text: string) => db.listMeetingSummariesMentioning(text),
           replaceDetailedSummary: (id: string, detailed: any) => db.replaceDetailedSummary(id, detailed),
-          backup: (rows: Array<{ id: string; summaryJson: string }>) => {
-            const dir = path.join(app.getPath('userData'), 'backups');
-            fs.mkdirSync(dir, { recursive: true });
-            fs.writeFileSync(path.join(dir, `calendar-first-name-${Date.now()}.json`), JSON.stringify(rows, null, 1));
-          },
+          backup: (rows: Array<{ id: string; summaryJson: string }>) => writeNotesBackup(path.join(app.getPath('userData'), 'backups'), 'calendar-first-name', rows),
         });
         if (changed.length) console.log(`[Main] Saved notes now use the first name in ${changed.length} meeting(s).`);
       } catch (e: any) {

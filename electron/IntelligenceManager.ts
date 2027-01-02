@@ -485,6 +485,11 @@ export class IntelligenceManager extends EventEmitter {
         return this.persistence.loadResumeBase(meetingId);
     }
 
+    /** May the running meeting be written to disk? (MeetingPersistence.keepsRunningMeeting) */
+    keepsRunningMeeting(): boolean {
+        return this.persistence.keepsRunningMeeting();
+    }
+
     /** The saved meeting the running session continues, or null. */
     get resumedMeetingId(): string | null {
         return this.persistence.resumedMeetingId;

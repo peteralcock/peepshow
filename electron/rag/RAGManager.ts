@@ -548,6 +548,13 @@ export class RAGManager {
             console.warn('[RAGManager] Failed to purge stale live-indexing data before start:', e);
         }
 
+        // The index is in the database file: none for a meeting that is not to
+        // be saved (2027-01-02). Its questions are answered by keywords.
+        if (!this.isMeetingKept()) {
+            console.log('[RAGManager] This meeting is not to be saved, skipping live indexing');
+            return;
+        }
+
         // Ensure meeting row exists in DB to satisfy foreign key constraints for chunks
         try {
             this.db.prepare(`
@@ -566,6 +573,8 @@ export class RAGManager {
      * Call whenever new transcript arrives during the meeting.
      */
     feedLiveTranscript(segments: RawSegment[]): void {
+        // Asked for each line: the setting can change during the meeting.
+        if (!this.isMeetingKept()) return;
         this.liveIndexer.feedSegments(segments);
     }
 
@@ -615,6 +624,19 @@ export class RAGManager {
     /** Let the app say whether a meeting is running (see isMeetingLive). */
     setMeetingActiveProbe(probe: (() => boolean) | null): void {
         this._meetingActiveProbe = probe;
+    }
+
+    private _meetingKeptProbe: (() => boolean) | null = null;
+
+    /** Let the app say whether the running meeting may be written to disk ("Do not save meetings"). */
+    setMeetingKeptProbe(probe: () => boolean): void {
+        this._meetingKeptProbe = probe;
+    }
+
+    /** An answer that fails is a no, as in MeetingPersistence.mustNotPersist. */
+    private isMeetingKept(): boolean {
+        if (!this._meetingKeptProbe) return true;
+        try { return this._meetingKeptProbe() === true; } catch { return false; }
     }
 
     /**

@@ -1198,6 +1198,11 @@ export class MeetingPersistence {
         }
     }
 
+    /** May the running meeting be written to disk? For each write anew: the setting can change while it runs. */
+    keepsRunningMeeting(): boolean {
+        return !this.mustNotPersist();
+    }
+
     /** The active mode, as the notes should use it. */
     private captureModeSnapshot(): { id: string; name: string; templateType: string } | null {
         try {

@@ -207,11 +207,29 @@ export class DatabaseManager {
      */
     public checkpoint(): void {
         if (!this.db) return;
+        if (this.getAppState(DatabaseManager.DELETED_TEXT_GONE_KEY) !== '1') this.rewriteFile();
         try {
             this.db.pragma('wal_checkpoint(TRUNCATE)');
         } catch (e: any) {
             // best-effort: a checkpoint failure should not block shutdown.
             console.warn('[DatabaseManager] wal_checkpoint(TRUNCATE) failed:', e?.message || e);
+        }
+    }
+
+    private static readonly DELETED_TEXT_GONE_KEY = 'deleted_text_gone_v1';
+
+    /**
+     * What was deleted before deletes overwrote (secure_delete in init) can still be
+     * read in the file's free space. A rewrite leaves it out. Measured: about 4 ms for
+     * each MB, so it is done once, when the app quits (checkpoint), and after "clear
+     * all data", when the file is small. Interrupted, it changes nothing.
+     */
+    private rewriteFile(): void {
+        try {
+            this.db!.exec('VACUUM');
+            this.setAppState(DatabaseManager.DELETED_TEXT_GONE_KEY, '1');
+        } catch (e: any) {
+            console.warn('[DatabaseManager] the file could not be rewritten (tried again at the next quit):', e?.message || e);
         }
     }
 
@@ -391,6 +409,9 @@ export class DatabaseManager {
             // Must run OUTSIDE any transaction (SQLite no-ops `foreign_keys` if set
             // mid-transaction) and BEFORE migrations — both hold here.
             this.db.pragma('foreign_keys = ON');
+            // A deleted row's place is overwritten, not only marked as free: a
+            // deleted meeting could still be read in the file (2027-01-02).
+            this.db.pragma('secure_delete = ON');
             // synchronous is left at better-sqlite3's build default, which in
             // WAL mode is NORMAL (SQLITE_DEFAULT_WAL_SYNCHRONOUS=1), not FULL:
             // commits are synced at checkpoints, so a power loss can drop the
@@ -5104,6 +5125,8 @@ export class DatabaseManager {
                 }
             });
             runObservedMeetingDelete('all', () => wipe(), () => true);
+            this.rewriteFile();
+            this.checkpoint();
 
             console.log('[DatabaseManager] All data cleared from database.');
             return true;
