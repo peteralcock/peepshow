@@ -17,8 +17,11 @@ import { test, describe, before, after, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import dns from 'node:dns';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { fakeOllama, isolateSingletons, png, CRED_SLOT, LLMHelper } from './fakeOllamaHarness.mjs';
 
 for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) delete process.env[name];
@@ -148,6 +151,45 @@ for (const [name, { server, select }] of Object.entries(SELECTIONS)) {
     }
   });
 }
+
+// The app remembers the last cloud model behind a local one. It must not look at it then.
+describe('a ChatGPT model was selected before', () => {
+  const codexHome = fs.mkdtempSync(path.join(os.tmpdir(), 'codex-home-'));
+  const login = path.join(codexHome, 'auth.json');
+  const part = (data) => Buffer.from(JSON.stringify(data)).toString('base64url');
+  before(() => { process.env.CODEX_HOME = codexHome; });
+  after(() => { delete process.env.CODEX_HOME; fs.rmSync(codexHome, { recursive: true, force: true }); });
+  const withChatGpt = () => {
+    const ai = withKeys();
+    ai.setCodexCliConfig({ enabled: true, model: 'gpt-5.4' });
+    ai.setModel('codex-cli:gpt-5.4', []);
+    return ai;
+  };
+
+  for (const [name, { server, select }] of Object.entries(SELECTIONS)) {
+    test(`${name} writes the live answer and everything else`, { timeout: 60_000 }, async () => {
+      fs.writeFileSync(login, JSON.stringify({ auth_mode: 'chatgpt', tokens: { access_token: `${part({ alg: 'none' })}.${part({ exp: 4_000_000_000 })}.x`, account_id: 'made-up' } }));
+      const local = server();
+      const url = await local.start();
+      for (const [what, ask] of Object.entries({ ...WORK, 'the live answer': (ai) => read(ai.streamChat('What about the budget?', undefined, undefined, 'Answer.', true, true)) })) {
+        const ai = withChatGpt();
+        await select(ai, url);
+        assert.equal(await answerOf(() => ask(ai)), HERE, what);
+      }
+      await local.stop();
+    });
+
+    test(`${name} is asked although that ChatGPT session has ended`, async () => {
+      fs.rmSync(login, { force: true });
+      const local = server();
+      const ai = withChatGpt();
+      assert.match(ai.getCodexSelectionAuthError(), /Not signed in to ChatGPT/);
+      await select(ai, await local.start());
+      assert.equal(ai.getCodexSelectionAuthError(), null);
+      await local.stop();
+    });
+  }
+});
 
 describe('the selected local model fails or cannot do it', () => {
   test('a server of their own that answers with an error: the live answer ends there', { timeout: 30_000 }, async () => {

@@ -3198,7 +3198,7 @@ export class AppState {
         const bootstrap = new OllamaBootstrap();
 
         // Fire and forget — don't await this before showing the window
-        const result = await bootstrap.bootstrap('nomic-embed-text', (status: string, percent: number) => {
+        const result = await bootstrap.bootstrap(buildEmbeddingConfig().ollamaEmbeddingModel, (status: string, percent: number) => {
           // Send progress to renderer via IPC
           this.broadcast('ollama:pull-progress', { status, percent });
         });

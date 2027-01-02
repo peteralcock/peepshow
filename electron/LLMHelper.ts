@@ -3539,7 +3539,7 @@ export class LLMHelper {
    * keeps its fallback — a mid-meeting error has nobody to read it.
    */
   public getCodexSelectionAuthError(): string | null {
-    if (!this.isCodexCliModel(this.currentModelId)) return null;
+    if (this.ownEndpointSelected() || !this.isCodexCliModel(this.currentModelId)) return null;
     if (this.isProviderDisabled('codex-cli') || !this.codexCliConfig.enabled) return null;
     try {
       const status = getCodexAuthStatus();
@@ -4239,7 +4239,7 @@ export class LLMHelper {
       // one reads images itself. A text turn is unchanged, and so is a daemon
       // on another machine (localVisionOverride: the selected model answers).
       const ollamaModel = (images && this.localVisionOverride(imagePaths)) || this.ollamaModel;
-      const refused = ollamaCloudRefusal(ollamaModel);
+      const refused = await ollamaCloudRefusal(this.ollamaUrl, ollamaModel);
       if (refused) throw refused;
 
       const sys = systemPrompt ? this.resolveLocalSystemPrompt(systemPrompt) : TINY_SYSTEM_PROMPT;
@@ -13548,7 +13548,7 @@ let isMultimodal = !!(imagePaths?.length);
       return;
     }
 
-    if (this.isCodexCliModel(this.currentModelId) && this.isCodexAvailable()) {
+    if (!this.ownEndpointSelected() && this.isCodexCliModel(this.currentModelId) && this.isCodexAvailable()) {
       this.noteAnsweringAi(abortSignal, 'codex-cli', this.getSelectedCodexCliModel());
       yield* this.streamWithCodexCli(userContent, finalSystemPrompt, false, imagePaths, abortSignal);
       return;
@@ -15609,7 +15609,7 @@ let isMultimodal = !!(imagePaths?.length);
     let buffer = '';
     let said = false;
     try {
-      const refused = ollamaCloudRefusal(ollamaModel);
+      const refused = await ollamaCloudRefusal(this.ollamaUrl, ollamaModel);
       if (refused) throw refused;
       const streamBody: any = {
         model: ollamaModel,

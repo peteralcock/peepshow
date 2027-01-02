@@ -72,6 +72,29 @@ describe('the download of the Ollama search model', () => {
   });
 });
 
+// Ollama's cloud models answer on this computer's address, where the network
+// policy cannot tell them from local ones (2027-01-02).
+describe('the cloud models of Ollama', () => {
+  test('one is not used for search, whatever its name is', async () => {
+    const { OllamaEmbeddingProvider } = require(path.join(dist, 'providers/OllamaEmbeddingProvider.js'));
+    answer = (_url, r) => r.end(JSON.stringify({ models: [{ name: 'nomic-embed-text:latest' }, { name: 'my-copy:latest', remote_model: 'bge-m3', remote_host: 'https://ollama.com:443' }] }));
+    const available = (model) => new OllamaEmbeddingProvider(origin, model, 1024).isAvailable();
+    assert.equal(await available('nomic-embed-text'), true);
+    assert.equal(await available('my-copy'), false);
+  });
+
+  test('the Ollama that is started for search has its cloud turned off, and keeps the rest of the environment', async () => {
+    const childProcess = require('node:child_process');
+    const { spawn } = childProcess;
+    let given;
+    answer = (_url, r) => { r.statusCode = given ? 200 : 503; r.end('{"models":[]}'); };
+    childProcess.spawn = (_file, _args, options) => { given = options; return { on() {}, unref() {} }; };
+    try { assert.equal(await new OllamaBootstrap(origin).ensureOllamaRunning(), true); } finally { childProcess.spawn = spawn; }
+    assert.equal(given.env?.OLLAMA_NO_CLOUD, '1');
+    assert.equal(given.env?.PATH, process.env.PATH);
+  });
+});
+
 describe('the models of LM Studio', () => {
   const studio = (models) => { answer = (url, r) => {
     r.setHeader('content-type', 'application/json');

@@ -6,7 +6,7 @@
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { compiled, loadHandlers } from './ipcHandlersHarness.mjs';
+import { compiled, loadHandlers, sleep, stub } from './ipcHandlersHarness.mjs';
 
 const requests = [];
 /** OpenAI's answer, and nothing else anywhere: no Ollama is running. */
@@ -15,7 +15,10 @@ const net = async (url, init) => {
   if (!String(url).startsWith('https://api.openai.com/')) throw Object.assign(new Error('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
   return new Response(JSON.stringify({ data: [{ index: 0, embedding: new Array(1536).fill(0.01) }] }), { status: 200 });
 };
-const h = loadHandlers({ fetch: net, inside: ['CredentialsManager', 'SettingsManager'] });
+/** What the search index was told to use, newest last. */
+const told = [];
+const search = stub({ initializeEmbeddings: async (config) => { told.push(config); } });
+const h = loadHandlers({ fetch: net, inside: ['CredentialsManager', 'SettingsManager'], appState: { getRAGManager: () => search } });
 h.start();
 const require = createRequire(import.meta.url);
 const { EmbeddingProviderResolver } = require(compiled('rag/EmbeddingProviderResolver.js'));
@@ -97,6 +100,27 @@ describe('the app with an OpenAI key and nothing chosen', () => {
     assert.equal(answer.provider, 'openai');
     const sent = requests.filter((r) => r.url.includes('api.openai.com'));
     assert.deepEqual(sent.map((r) => JSON.parse(r.body).input), ['Natively embedding test']);
+  });
+});
+
+// The choice was read when the search index started, and the switch only stored:
+// everything said after it was turned off still went out, until a restart.
+describe('the switch "Cloud embeddings"', () => {
+  const turn = async (scopes) => {
+    told.length = 0;
+    assert.deepEqual(await quiet(() => invoke('set-provider-data-scopes', scopes)), { success: true });
+    await sleep(0);
+    return quiet(() => told.map((config) => EmbeddingProviderResolver.buildCandidates(config).map((p) => p.name)));
+  };
+
+  test('counts at once, off and on again, and the other switches leave search alone', async () => {
+    assert.equal((await quiet(() => invoke('embedding:set-config', { mode: 'manual', provider: 'openai', model: 'text-embedding-3-small', dimensions: 1536 }))).success, true);
+    try {
+      assert.deepEqual(await turn({ embeddings: false }), [[]], 'no model elsewhere');
+      assert.deepEqual(await turn({ transcript: false }), []);
+      assert.deepEqual(await turn({ transcript: true }), []);
+      assert.deepEqual(await turn({ embeddings: true }), [['openai']]);
+    } finally { for (const name of ['embedding', 'providerDataScopes']) settings.set(name, undefined); }
   });
 });
 

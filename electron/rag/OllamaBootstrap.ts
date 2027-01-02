@@ -52,7 +52,11 @@ export class OllamaBootstrap {
     try {
       // The resolved binary, not the bare name: a Finder/Dock launch has no
       // Homebrew PATH (services/ollamaExecutable.ts).
-      const child = spawn(resolveOllamaExecutable(), ['serve'], { detached: true, stdio: 'ignore', windowsHide: true });
+      const child = spawn(resolveOllamaExecutable(), ['serve'], {
+        detached: true, stdio: 'ignore', windowsHide: true,
+        // Without its cloud models, as in OllamaManager.
+        env: { ...process.env, OLLAMA_NO_CLOUD: '1' },
+      });
       child.on('error', (err: NodeJS.ErrnoException) => {
         // Throttle: log the FIRST occurrence, then only every MISSING_BACKOFF_MS.
         if (

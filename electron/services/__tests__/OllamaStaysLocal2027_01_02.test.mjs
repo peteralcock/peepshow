@@ -25,7 +25,7 @@ const HERE = 'qwen2.5:4b';
 
 describe('Ollama means the models on this computer', () => {
   let ollama; let url;
-  const boot = async (models) => { ollama = fakeOllama(models, { cloud: [CLOUD, COPY] }); url = await ollama.start(); };
+  const boot = async (models, cloud = [CLOUD, COPY]) => { ollama = fakeOllama(models, { cloud }); url = await ollama.start(); };
   const asked = () => ollama.chats().map((chat) => chat.body.model);
   beforeEach(() => { fakeCredentials(); setScopes({}); setMode('vision_first'); });
   afterEach(async () => { await ollama?.stop(); ollama = null; });
@@ -64,9 +64,32 @@ describe('Ollama means the models on this computer', () => {
     });
   }
 
-  test('an installed model is asked as before', async () => {
-    await boot({ [CLOUD]: false, [HERE]: false });
-    assert.equal(await helper(url, HERE).callOllama('hello'), 'local model reply');
-    assert.deepEqual(asked(), [HERE]);
+  // The name of a copy does not say what it is. Only Ollama's list does, and the
+  // first question after a start was asked before the app had read one.
+  for (const name of ['quick', 'quick:latest']) {
+    test(`a copy chosen earlier as "${name}" is not asked, although no list has been read yet`, async () => {
+      // Another name for each way of asking: what one of them learns stays known.
+      const [call, stream] = ['', '-again'].map((more) => name.replace('quick', `quick-${name.length}${more}`));
+      const listed = (model) => (model.includes(':') ? model : `${model}:latest`);
+      await boot({ [listed(call)]: false, [listed(stream)]: false, [HERE]: false }, [listed(call), listed(stream)]);
+      await assert.rejects(helper(url, call).callOllama('what was said?'), (error) => /Ollama runs it on its own servers/.test(policyRefusal(error) ?? ''));
+      let answer = '';
+      for await (const piece of helper(url, stream).streamWithOllama('what was said?')) answer += piece;
+      assert.match(policyRefusal(answer) ?? '', /Ollama runs it on its own servers/);
+      assert.deepEqual(asked(), [], 'no question reached Ollama');
+    });
+  }
+
+  test('an installed model is asked as before, and the list is read once', async () => {
+    await boot({ [CLOUD]: false, 'installed:4b': false });
+    const h = helper(url, 'installed:4b');
+    for (const question of ['hello', 'and again']) assert.equal(await h.callOllama(question), 'local model reply');
+    assert.deepEqual(asked(), ['installed:4b', 'installed:4b']);
+    assert.equal(ollama.requests.filter((request) => request.path === '/api/tags').length, 1);
+  });
+
+  test('a server that gives no list is asked all the same: it may be another program that speaks like Ollama', async () => {
+    await boot(null);
+    assert.equal(await helper(url, 'no-list').callOllama('hello'), 'local model reply');
   });
 });

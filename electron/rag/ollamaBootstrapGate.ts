@@ -1,8 +1,8 @@
 // electron/rag/ollamaBootstrapGate.ts
 //
 // Whether startup should skip the Ollama embeddings bootstrap (main.ts
-// bootstrapOllamaEmbeddings), which spawns `ollama serve` and has it pull
-// nomic-embed-text (274 MB) when it is missing.
+// bootstrapOllamaEmbeddings), which spawns `ollama serve` and has it pull the
+// chosen model when it is missing (nomic-embed-text, the default, is 274 MB).
 //
 // Only someone who chose Ollama embeddings in Settings gets it. Ollama is a
 // process of its own, so the outbound policy (electron/security) does not see

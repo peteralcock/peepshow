@@ -28,6 +28,7 @@ const { renderDigitsPng } = require(dist('llm/visionTestImage.js'));
 
 /**
  * `models`: name → true (reads images, per /api/show), false (text-only), or null (no capabilities reported).
+ * `models` null: a server that has no list of them.
  * `cloud`: the names among them that Ollama runs on its own servers, which /api/tags says with `remote_host`.
  */
 export function fakeOllama(models, { reply = 'local model reply', holdChat = false, showFails = false, cloud = [] } = {}) {
@@ -43,7 +44,7 @@ export function fakeOllama(models, { reply = 'local model reply', holdChat = fal
       const entry = { path: req.url, body, aborted: false };
       requests.push(entry);
       res.on('close', () => { if (!res.writableEnded) entry.aborted = true; });
-      if (req.url === '/api/tags') {
+      if (req.url === '/api/tags' && models) {
         res.writeHead(200, { 'content-type': 'application/json' });
         const listed = (name) => (cloud.includes(name) ? { name, remote_model: 'gpt-oss:120b', remote_host: 'https://ollama.com:443' } : { name });
         return res.end(JSON.stringify({ models: Object.keys(models).map(listed) }));

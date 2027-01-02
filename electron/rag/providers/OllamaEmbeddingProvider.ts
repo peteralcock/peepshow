@@ -1,5 +1,6 @@
 import { IEmbeddingProvider } from './IEmbeddingProvider';
 import { embeddingSpaceKey } from '../embeddingSpace';
+import { modelsRunByOllama } from '../../llm/ollamaCloudModels';
 import { refusesInput, sendToFit } from './inputTooLong';
 
 /** The model this provider shipped with, and the width it outputs. */
@@ -75,7 +76,7 @@ export class OllamaEmbeddingProvider implements IEmbeddingProvider {
       const res = await fetch(`${this.baseUrl}/api/tags`);
       if (!res.ok) return false;
       const data = await res.json();
-      return data.models?.some((m: any) => m.name.startsWith(this.model)) ?? false;
+      return modelsRunByOllama(data.models ?? []).some((name) => name.startsWith(this.model));
     } catch { return false; }
   }
 

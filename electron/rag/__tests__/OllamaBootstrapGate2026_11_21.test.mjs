@@ -11,6 +11,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { transform } from 'esbuild';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const dist = (f) => pathToFileURL(path.resolve(__dirname, '../../../dist-electron/electron/rag', f)).href;
@@ -43,6 +44,30 @@ describe('main.ts wiring', () => {
     assert.ok(start > 0 && gate > 0);
     assert.ok(gate < body.indexOf('new OllamaBootstrap()'), 'gate runs before the spawn');
     assert.doesNotMatch(body.slice(0, gate), /\n {8}try \{/, 'no inner try: an error ends the whole bootstrap');
+  });
+
+  // Chosen was qwen3-embedding, and each start had Ollama fetch nomic-embed-text
+  // (274 MB), which nobody had asked for and nothing would use.
+  test('the model that is fetched when it is missing is the one that was chosen', async () => {
+    const { code } = await transform(`export default { ${body.slice('private '.length).trim()} };`, { loader: 'ts', format: 'cjs' });
+    const fetched = async (config) => {
+      const asked = [];
+      const m = { exports: {} };
+      const stand = {
+        './rag/ollamaBootstrapGate': { ollamaBootstrapSkipReason },
+        './services/SettingsManager': { SettingsManager: { getInstance: () => ({ get: () => undefined }) } },
+        './rag/OllamaBootstrap': { OllamaBootstrap: class { async bootstrap(model = 'nomic-embed-text') { asked.push(model); return 'already_pulled'; } } },
+      };
+      new Function('module', 'exports', 'require', 'buildEmbeddingConfig', 'console', code)(m, m.exports, (id) => stand[id], () => config, { log() {}, warn() {}, error: (...text) => { throw new Error(text.join(' ')); } });
+      const app = Object.assign(m.exports.default, { broadcast() {} });
+      await app.bootstrapOllamaEmbeddings();
+      await app._ollamaBootstrapPromise;
+      return asked;
+    };
+    const chosen = { embeddingMode: 'manual', embeddingProvider: 'ollama' };
+    assert.deepEqual(await fetched({ ...chosen, ollamaEmbeddingModel: 'qwen3-embedding:0.6b' }), ['qwen3-embedding:0.6b']);
+    assert.deepEqual(await fetched(chosen), ['nomic-embed-text'], 'a choice that names no model means this one');
+    assert.deepEqual(await fetched({}), []);
   });
 
   test('after the model pull the pipeline is re-resolved, not skipped as unchanged', () => {

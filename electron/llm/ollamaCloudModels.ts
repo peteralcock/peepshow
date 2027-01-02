@@ -13,20 +13,32 @@ interface ListedModel { name: string; remote_host?: string; remote_model?: strin
 /** "gpt-oss:120b-cloud", "glm-4.6:cloud". */
 const CLOUD_NAME = /[:-]cloud$/i;
 
-/** Cloud models whose name does not say so (`ollama cp`), as the last list showed them. */
-const renamed = new Set<string>();
+/** Each model that a list has shown: does Ollama run it on its own servers? The name of a copy (`ollama cp`) does not say. */
+const shown = new Map<string, boolean>();
+/** A name without a tag means this one. */
+const tagged = (model: string) => (model.includes(':') ? model : `${model}:latest`);
+const isCloudModel = (model: string) => CLOUD_NAME.test(model) || shown.get(tagged(model)) === true;
+
+const LIST_TIMEOUT_MS = 2_000;
 
 /** The names of the models that Ollama runs itself. */
 export function modelsRunByOllama(listed: ListedModel[]): string[] {
-  for (const { name, remote_host, remote_model } of listed) {
-    if (remote_host || remote_model) renamed.add(name);
-    else renamed.delete(name);
-  }
-  return listed.map(({ name }) => name).filter((name) => !ollamaCloudRefusal(name));
+  for (const { name, remote_host, remote_model } of listed) shown.set(tagged(name), Boolean(remote_host || remote_model));
+  return listed.map(({ name }) => name).filter((name) => !isCloudModel(name));
 }
 
-/** Why `model` is not asked, in the words that every screen shows as they stand (src/lib/policyRefusal.mjs), or null. */
-export function ollamaCloudRefusal(model: string): Error | null {
-  if (!CLOUD_NAME.test(model) && !renamed.has(model)) return null;
+/**
+ * Why `model` is not asked, in the words that every screen shows as they stand
+ * (src/lib/policyRefusal.mjs), or null. A model that was chosen earlier can be
+ * asked before any screen has read the list: then it is read here, once.
+ */
+export async function ollamaCloudRefusal(url: string, model: string): Promise<Error | null> {
+  if (!CLOUD_NAME.test(model) && !shown.has(tagged(model))) {
+    try {
+      const response = await fetch(`${url}/api/tags`, { signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+      modelsRunByOllama((await response.json()).models);
+    } catch { /* not running, or a program that only speaks like Ollama: the question itself shows which */ }
+  }
+  if (!isCloudModel(model)) return null;
   return new Error(`Peepshow's network policy blocked the model ${model}: Ollama runs it on its own servers. Choose a model that is installed on this computer.`);
 }

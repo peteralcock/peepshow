@@ -986,7 +986,7 @@ export function initializeIpcHandlers(appState: AppState): void {
    * promotion this exists to apply.
    */
   /**
-   * Hand the embedder the Natively credential that is stored NOW.
+   * Hand the embedder the settings and the Natively credential stored NOW.
    *
    * NativelyEmbeddingProvider captures its key at construction, and nothing on
    * the key paths rebuilt it — only boot, a Gemini/OpenAI key save and the
@@ -999,7 +999,7 @@ export function initializeIpcHandlers(appState: AppState): void {
    * Cheap to call: EmbeddingPipeline.initialize() re-resolves only when
    * embeddingConfigChanged() says an input moved (the key, the trial token).
    */
-  const refreshNativelyEmbeddings = (reason: string): void => {
+  const refreshEmbeddings = (reason: string): void => {
     try {
       const ragManager = appState.getRAGManager?.();
       if (!ragManager) return;
@@ -1015,7 +1015,7 @@ export function initializeIpcHandlers(appState: AppState): void {
   };
 
   const syncNativelyModelRuntime = (): void => {
-    refreshNativelyEmbeddings('Natively credential change');
+    refreshEmbeddings('Natively credential change');
     try {
       const { CredentialsManager } = require('./services/CredentialsManager');
       const cm = CredentialsManager.getInstance();
@@ -9880,13 +9880,17 @@ export function initializeIpcHandlers(appState: AppState): void {
     // deleted a stored `code_execution: false` and silently re-enabled sending
     // model-generated code to the cloud runner.
     const settings = SettingsManager.getInstance();
-    const merged = mergeProviderDataScopes(settings.get('providerDataScopes'), scopes);
+    const stored = settings.get('providerDataScopes');
+    const merged = mergeProviderDataScopes(stored, scopes);
     if (!settings.set('providerDataScopes', merged as any)) {
       // R-24: the write was refused (degraded settings store). Returning
       // success — and broadcasting below — put every window on a value disk
       // never received, which silently reverted on the next launch.
       return { success: false, error: 'settings_store_degraded' };
     }
+    // The search index read the switch when it chose its model. Until 2027-01-02
+    // turning it off changed nothing before the next start of the app.
+    if ((stored?.embeddings !== false) !== (merged.embeddings !== false)) refreshEmbeddings('"Cloud embeddings" switch');
     BrowserWindow.getAllWindows().forEach((win) => {
       if (!win.isDestroyed()) {
         // Broadcast the MERGED object, not the incoming payload: the renderer
@@ -14139,7 +14143,7 @@ export function initializeIpcHandlers(appState: AppState): void {
 
       // Last, once the stored key (and trial token) are final for this save:
       // a refused key may have restored the trial above, a purchase cleared it.
-      refreshNativelyEmbeddings('Natively key saved');
+      refreshEmbeddings('Natively key saved');
 
       // Speech-to-text, likewise once the key is final. The rebuilds above run
       // only when the speech PROVIDER changed, and trial → bought key keeps it
