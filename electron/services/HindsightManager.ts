@@ -53,15 +53,38 @@ const MEETING_KEY_PREFIX = 'hindsight.meeting:';
 const MEETING_KEY_END = 'hindsight.meeting;';
 const STILL_WRITING_MS = 10 * 60_000; // the server extracts a retained summary in the background
 
-/** Where the server takes each key (scripts/hindsight-llm-config.mjs, hindsight-dev-server.py). */
-const KEY_GOES_TO: Record<string, (env: NodeJS.ProcessEnv) => string> = {
-  GEMINI_API_KEY: () => 'https://generativelanguage.googleapis.com',
-  GOOGLE_API_KEY: () => 'https://generativelanguage.googleapis.com',
-  OPENAI_API_KEY: (env) => env.OPENAI_API_BASE || env.LITELLM_BASE_URL || 'https://api.openai.com',
-  ANTHROPIC_API_KEY: () => 'https://api.anthropic.com',
-  DEEPSEEK_API_KEY: () => 'https://api.deepseek.com',
-  GROQ_API_KEY: () => 'https://api.groq.com',
+/** What is set there. Windows takes the name of a variable in any letter case, which only process.env itself knows. */
+const inEnv = (env: NodeJS.ProcessEnv, name: string) => (env[name] ?? process.env[name])?.trim() || undefined;
+
+/**
+ * Whose each key is, and where the server takes it: to the first of these addresses that is set, or to the usual one.
+ * In the order of scripts/hindsight-dev-server.py, then of Hindsight itself, then of the provider's own client.
+ */
+const KEYS: Record<string, { provider: string; usual: string; setBy: string[] }> = {
+  GEMINI_API_KEY: { provider: 'gemini', usual: 'https://generativelanguage.googleapis.com', setBy: ['GOOGLE_GEMINI_BASE_URL'] },
+  GOOGLE_API_KEY: { provider: 'gemini', usual: 'https://generativelanguage.googleapis.com', setBy: ['GOOGLE_GEMINI_BASE_URL'] },
+  OPENAI_API_KEY: { provider: 'openai', usual: 'https://api.openai.com', setBy: ['OPENAI_API_BASE', 'LITELLM_BASE_URL', 'HINDSIGHT_API_LLM_BASE_URL', 'OPENAI_BASE_URL'] },
+  ANTHROPIC_API_KEY: { provider: 'anthropic', usual: 'https://api.anthropic.com', setBy: ['HINDSIGHT_API_LLM_BASE_URL', 'ANTHROPIC_BASE_URL'] },
+  DEEPSEEK_API_KEY: { provider: 'deepseek', usual: 'https://api.deepseek.com', setBy: ['HINDSIGHT_API_LLM_BASE_URL'] },
+  GROQ_API_KEY: { provider: 'groq', usual: 'https://api.groq.com', setBy: ['HINDSIGHT_API_LLM_BASE_URL'] },
 };
+/** What Hindsight can be given an address of its own for. Where it has no key of its own, the provider's goes there too. */
+const WORK = ['RETAIN_LLM', 'REFLECT_LLM', 'CONSOLIDATION_LLM', 'MENTAL_MODEL_REFRESH_LLM', 'VLM'];
+/** The router asks every provider whose key it has, each at that one's own address. */
+const byRouter = (env: NodeJS.ProcessEnv) => inEnv(env, 'HINDSIGHT_LLM_PROVIDER')?.toLowerCase() === 'litellmrouter';
+
+/**
+ * The refusal of the first address that this key would go to although the network policy refuses it.
+ * `reader`: the provider that reads the summaries. HINDSIGHT_API_LLM_BASE_URL is the address of that one alone.
+ */
+function refusalOf(key: string, env: NodeJS.ProcessEnv, reader = KEYS[key].provider) {
+  const { provider, usual, setBy } = KEYS[key];
+  const main = setBy.filter((name) => name !== 'HINDSIGHT_API_LLM_BASE_URL' || (provider === reader && !byRouter(env))).map((name) => inEnv(env, name)).find(Boolean);
+  const further = WORK.map((work) => `HINDSIGHT_API_${work}`)
+    .filter((work) => !inEnv(env, `${work}_API_KEY`) && (inEnv(env, `${work}_PROVIDER`)?.toLowerCase() ?? provider) === provider)
+    .flatMap((work) => inEnv(env, `${work}_BASE_URL`) ?? []);
+  return [main ?? usual, ...further].map((address) => outboundRefusal(address)).find(Boolean);
+}
 
 /**
  * The server is a program of its own, which the network policy does not reach,
@@ -70,13 +93,30 @@ const KEY_GOES_TO: Record<string, (env: NodeJS.ProcessEnv) => string> = {
  * The launcher is told not to take it out of .env.
  */
 function withoutRefusedKeys(env: NodeJS.ProcessEnv, localOnly: boolean): NodeJS.ProcessEnv {
-  const refused = Object.keys(KEY_GOES_TO).filter((key) => localOnly || outboundRefusal(KEY_GOES_TO[key](env)));
+  // The named provider reads the summaries, or the first whose key is handed over.
+  let reader = inEnv(env, 'HINDSIGHT_LLM_PROVIDER')?.toLowerCase();
+  const refused = Object.keys(KEYS).filter((key) => {
+    if (localOnly || refusalOf(key, env, reader)) return true;
+    if (inEnv(env, key)) reader ??= KEYS[key].provider;
+    return false;
+  });
   // Windows takes the name of a variable in any letter case.
   const held = Object.keys(env).filter((name) => refused.includes(name.toUpperCase()));
   if (held.length) console.warn(`[HindsightManager] not handed to the memory server, because ${localOnly ? 'a local model is selected' : 'the network policy refuses their addresses'}: ${held.join(', ')}`);
   const kept = { ...env, PEEPSHOW_REFUSED_KEYS: refused.join(' ') };
   for (const name of held) delete (kept as NodeJS.ProcessEnv)[name];
   return kept;
+}
+
+/** Why our own launcher would find no AI to ask, or null: every key that it could take goes to a refused address. */
+function whyNoKeyIsLeft(env: NodeJS.ProcessEnv): string | null {
+  const named = byRouter(env) ? undefined : inEnv(env, 'HINDSIGHT_LLM_PROVIDER')?.toLowerCase();
+  // A program of the user's own, a key for this server alone, or Ollama: none of these keys is needed.
+  if (inEnv(env, 'HINDSIGHT_SERVER_COMMAND') || inEnv(env, 'HINDSIGHT_API_LLM_API_KEY') || (!named && inEnv(env, 'HINDSIGHT_LLM_ENABLE_OLLAMA'))) return null;
+  const refusals = Object.keys(KEYS)
+    .filter((key) => (!named || KEYS[key].provider === named) && inEnv(env, key))
+    .map((key) => refusalOf(key, env));
+  return refusals.every(Boolean) ? refusals[0]?.message ?? null : null;
 }
 
 /**
@@ -95,7 +135,7 @@ function selectedLocalModel(): LocalModel | null {
 /** As in ProcessingHelper. */
 const ollamaAddress = () => process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
 /** The AI that the user named for the memory server itself. It stands, whatever model is selected in the app. */
-const namedByTheUser = () => Boolean(process.env.HINDSIGHT_LLM_PROVIDER);
+const namedByTheUser = () => Boolean(process.env.HINDSIGHT_LLM_PROVIDER?.trim());
 
 function localModelEnv({ ollama }: LocalModel): Record<string, string> {
   if (!ollama || namedByTheUser()) return {};
@@ -739,6 +779,8 @@ export class HindsightManager {
       }
 
       this.notStarted = await whyLocalModelCannotServe();
+      const env = this.serverEnv();
+      this.notStarted ??= whyNoKeyIsLeft(env);
       if (this.notStarted) {
         console.warn('[HindsightManager] not started:', this.notStarted);
         this.broadcastStatus('spawn-failed', this.notStarted);
@@ -747,7 +789,7 @@ export class HindsightManager {
 
       console.log('[HindsightManager] server not detected — auto-starting:', cmd);
       this.broadcastStatus('spawning');
-      this.spawnServer(cmd);
+      this.spawnServer(cmd, env);
       this.pollUntilReady();
     } catch (e: any) {
       console.warn('[HindsightManager] start skipped (non-fatal):', e?.message);
@@ -802,16 +844,14 @@ export class HindsightManager {
       const litellmUrl = cm.getLitellmBaseURL();
       if (litellmUrl?.trim()) {
         extra.OPENAI_API_BASE = litellmUrl.trim();
-        // Prefer the explicit LiteLLM key; fall back to the OpenAI key already set above.
-        const litellmKey = cm.getLitellmApiKey();
-        if (litellmKey) extra.OPENAI_API_KEY = litellmKey;
-        // Guard: if neither key is present, litellm still needs a non-empty string. The
+        // The gateway's own key or none, never the OpenAI key from above: the gateway is
+        // somebody else's (2027-01-02). litellm still needs a non-empty string. The
         // placeholder 'natively-gateway' satisfies litellm's non-empty check but WILL
         // 401 against any auth-required LiteLLM proxy (the common case). Log so the
         // operator has a trail when retains/reflects silently fail.
-        if (!extra.OPENAI_API_KEY) {
-          extra.OPENAI_API_KEY = 'natively-gateway';
-          console.warn('[HindsightManager] LiteLLM URL configured without an API key — using placeholder. Retains/reflects will likely fail on auth-required proxies. Save an OpenAI or LiteLLM key in AI Providers.');
+        extra.OPENAI_API_KEY = cm.getLitellmApiKey() || 'natively-gateway';
+        if (!cm.getLitellmApiKey()) {
+          console.warn('[HindsightManager] LiteLLM URL configured without an API key — using placeholder. Retains/reflects will likely fail on auth-required proxies. Save the gateway\'s key in AI Providers.');
         }
       }
 
@@ -830,6 +870,21 @@ export class HindsightManager {
     }
 
     return extra;
+  }
+
+  /** The environment for the server, with every key it could take (withoutRefusedKeys decides which it gets). */
+  private serverEnv(): NodeJS.ProcessEnv {
+    // CLOUD GUARD — when the user is on Hindsight Cloud, skip buildCredentialEnv(): Cloud
+    // authenticates with the Hindsight apiKey (already in process.env via HINDSIGHT_API_KEY),
+    // not litellm provider keys. Forwarding Gemini/OpenAI/etc. into a Cloud-authenticated
+    // process leaks user credentials into a server the user does not own.
+    const cfg = this.getHindsightConfig();
+    const local = selectedLocalModel();
+    const credsEnv = (cfg && !isLocalTarget(cfg.baseUrl)) ? {} : local ? localModelEnv(local) : this.buildCredentialEnv();
+    // Forward credentials from CredentialsManager into the child's env so the
+    // packaged app doesn't need .env or manual GEMINI_API_KEY exports.
+    // augmentPath() fixes the Finder-launch minimal-PATH caveat (python3 not found).
+    return { ...process.env, PATH: this.augmentPath(), ...credsEnv };
   }
 
   /** Resolve a writable path for the spawned server's log. Prefers the app's userData dir
@@ -981,7 +1036,7 @@ export class HindsightManager {
     return argv;
   }
 
-  private spawnServer(command: string): void {
+  private spawnServer(command: string, env: NodeJS.ProcessEnv): void {
     try {
       const { spawn } = require('child_process') as typeof import('child_process');
       // SHELL-INJECTION HARDENING — `command` comes from HINDSIGHT_SERVER_COMMAND.
@@ -1033,24 +1088,15 @@ export class HindsightManager {
       } catch { outFd = null; }
       const stdio: any = outFd !== null ? ['ignore', outFd, outFd] : 'ignore';
 
-      // CLOUD GUARD — when the user is on Hindsight Cloud, skip buildCredentialEnv(): Cloud
-      // authenticates with the Hindsight apiKey (already in process.env via HINDSIGHT_API_KEY),
-      // not litellm provider keys. Forwarding Gemini/OpenAI/etc. into a Cloud-authenticated
-      // process leaks user credentials into a server the user does not own.
-      const cfg = this.getHindsightConfig();
-      const local = selectedLocalModel();
+      const local = selectedLocalModel() !== null;
       this.cloudReads = !local && !namedByTheUser();
-      const credsEnv = (cfg && !isLocalTarget(cfg.baseUrl)) ? {} : local ? localModelEnv(local) : this.buildCredentialEnv();
 
       const spawnOpts = {
         detached: !isWin,   // own process group on POSIX for group-kill on quit
         windowsHide: true,
         stdio,
         cwd: spawnCwd,
-        // Forward credentials from CredentialsManager into the child's env so the
-        // packaged app doesn't need .env or manual GEMINI_API_KEY exports.
-        // augmentPath() fixes the Finder-launch minimal-PATH caveat (python3 not found).
-        env: withoutRefusedKeys({ ...process.env, PATH: this.augmentPath(), ...credsEnv }, local !== null && !namedByTheUser()),
+        env: withoutRefusedKeys(env, local && !namedByTheUser()),
       };
       this.serverProcess = allowShell
         // Legacy shell form (opt-in via HINDSIGHT_SERVER_COMMAND_ALLOW_SHELL=true).

@@ -46,12 +46,18 @@ PROVIDERS = {
 }
 
 
+def _key_of(provider):
+    return next(filter(None, map(_env, PROVIDERS.get(provider, ((),))[0])), "")
+
+
 def choose_provider():
     own_key = _env("HINDSIGHT_API_LLM_API_KEY")  # a key meant for this server alone
     named = _env("HINDSIGHT_LLM_PROVIDER", "gemini" if own_key else "")
+    if named.lower() in PROVIDERS:
+        named = named.lower()
     for provider in [named] if named else PROVIDERS:
         places, model, address = PROVIDERS.get(provider, ((), "", ""))
-        key = own_key or next(filter(None, map(_env, places)), "")
+        key = own_key or _key_of(provider)
         # A provider that is not in the table says itself what it is missing.
         if key or named == "ollama" or (named and not places):
             return provider, "" if provider == "ollama" else key, _env("HINDSIGHT_LLM_MODEL", model), address
@@ -61,6 +67,33 @@ def choose_provider():
 
 
 PROVIDER, API_KEY, MODEL, ADDRESS = choose_provider()
+# Hindsight takes a missing address from the provider of this name: with "groq" there, an
+# OpenAI key went to Groq.
+os.environ["HINDSIGHT_API_LLM_PROVIDER"] = PROVIDER
+# What can be given a provider of its own (HINDSIGHT_API_RETAIN_LLM_PROVIDER): that one gets its
+# own key and its own address. Hindsight would take those above, so that its key went to another
+# company. A key for this server alone (HINDSIGHT_API_LLM_API_KEY) is for all of them.
+USUAL = {
+    "openai": _env("OPENAI_BASE_URL", "https://api.openai.com/v1"),
+    "anthropic": _env("ANTHROPIC_BASE_URL", "https://api.anthropic.com"),
+    "deepseek": "https://api.deepseek.com",
+    "groq": "https://api.groq.com/openai/v1",
+}
+_ABOVE = ADDRESS or _env("HINDSIGHT_API_LLM_BASE_URL")
+# Above these there is no address to take, and none is written out: with one, Hindsight treats
+# OpenAI as a server of another maker.
+_NONE_ABOVE = not _ABOVE and PROVIDER in ("gemini", "openai", "anthropic", "deepseek")
+for _work in ("RETAIN_LLM", "REFLECT_LLM", "CONSOLIDATION_LLM", "MENTAL_MODEL_REFRESH_LLM", "VLM"):
+    _name = f"HINDSIGHT_API_{_work}"
+    _other = _env(f"{_name}_PROVIDER").lower()
+    if not _other or _env("HINDSIGHT_API_LLM_API_KEY") or _env(f"{_name}_API_KEY"):
+        continue
+    _key = _key_of(_other)
+    os.environ[f"{_name}_API_KEY"] = _key or "none"
+    # Without a key it stays at the address above: with a local model, that is this computer.
+    if (_key or _other == "ollama") and not _env(f"{_name}_BASE_URL"):
+        _usual = "" if _NONE_ABOVE else USUAL.get(_other, "")
+        os.environ[f"{_name}_BASE_URL"] = _ABOVE if _other == PROVIDER else PROVIDERS[_other][2] or _usual
 
 try:
     from hindsight import HindsightServer

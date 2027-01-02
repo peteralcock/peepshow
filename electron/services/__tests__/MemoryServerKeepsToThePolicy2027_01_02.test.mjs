@@ -6,6 +6,8 @@
 //   - It asked Google whatever key it had: with an OpenAI key alone, each
 //     meeting's summary went to Google, and that key with it.
 //   - With a local model selected it still asked a cloud provider.
+//   - The stored OpenAI key went to a gateway that was saved without a key, and a
+//     variable such as OPENAI_BASE_URL sent an approved key to another address.
 //   - Any page of the app could save the command that starts it
 //     (`node -e "..."`), which then ran at once and at every launch.
 //
@@ -30,6 +32,8 @@ import { compiled, loadHandlers, ROOT } from './ipcHandlersHarness.mjs';
 
 const require = createRequire(import.meta.url);
 const KEYS = { GEMINI_API_KEY: 'gemini-key', OPENAI_API_KEY: 'openai-key', ANTHROPIC_API_KEY: 'claude-key', DEEPSEEK_API_KEY: 'deepseek-key', GROQ_API_KEY: 'groq-key' };
+/** What Hindsight can be given a provider, an address and a key of its own for. */
+const WORK = ['RETAIN_LLM', 'REFLECT_LLM', 'CONSOLIDATION_LLM', 'MENTAL_MODEL_REFRESH_LLM', 'VLM'];
 const COMMAND = 'node -e "process.exit(0)" saved-by-a-page';
 
 const h = loadHandlers({ inside: ['HindsightManager', 'SettingsManager', 'CredentialsManager'] });
@@ -71,6 +75,12 @@ async function startedWith(saved) {
   return env;
 }
 const keysIn = (env) => Object.keys(KEYS).filter((key) => env[key]);
+const why = () => manager.getLastStatus()?.reason;
+const settingsSay = async () => (await h.windowOf(1).invoke('hindsight-config:get')).problem;
+const withEnv = async (values, run) => {
+  Object.assign(process.env, values);
+  try { return await run(); } finally { for (const name of Object.keys(values)) delete process.env[name]; }
+};
 
 const PYTHON = process.platform === 'win32' ? 'python' : 'python3';
 const needsPython = { skip: cp.spawnSync(PYTHON, ['--version']).status !== 0 && 'no Python here' };
@@ -78,7 +88,7 @@ const needsPython = { skip: cp.spawnSync(PYTHON, ['--version']).status !== 0 && 
 function asks(env) {
   const packages = path.join(scratch, 'packages');
   fs.mkdirSync(packages, { recursive: true });
-  fs.writeFileSync(path.join(packages, 'hindsight.py'), 'import json, os\nclass HindsightServer:\n    def __init__(self, **made):\n        print("MADE " + json.dumps(made), flush=True)\n        os._exit(0)\n');
+  fs.writeFileSync(path.join(packages, 'hindsight.py'), 'import json, os\nclass HindsightServer:\n    def __init__(self, **made):\n        print("MADE " + json.dumps({**made, "env": {k: v for k, v in os.environ.items() if k.startswith("HINDSIGHT_API_")}}), flush=True)\n        os._exit(0)\n');
   const { PATH, SystemRoot } = process.env;
   const ran = cp.spawnSync(PYTHON, [path.join(ROOT, 'scripts/hindsight-dev-server.py')], {
     encoding: 'utf8', env: { PATH, ...(SystemRoot ? { SystemRoot } : {}), ...env, PYTHONPATH: packages, PYTHONDONTWRITEBYTECODE: '1' },
@@ -100,17 +110,84 @@ describe('the memory server gets the keys of approved providers only', () => {
   });
 
   test('also when Windows names one in other letters', async () => {
-    process.env.Gemini_Api_Key = 'from the environment';
-    try {
-      assert.deepEqual(Object.keys(await startedWith({})).filter((name) => /gemini_api_key/i.test(name)), []);
-    } finally { delete process.env.Gemini_Api_Key; }
+    const env = await withEnv({ Gemini_Api_Key: 'from the environment' }, () => startedWith({ OPENAI_API_KEY: 'openai-key' }));
+    assert.deepEqual(Object.keys(env).filter((name) => /gemini_api_key/i.test(name)), []);
   });
 
   test('with a gateway, its address decides: everything for OpenAI goes there', async () => {
-    assert.deepEqual(keysIn(await startedWith({ OPENAI_API_KEY: 'openai-key', gateway: 'https://gateway.example/v1', gatewayKey: 'gateway-key' })), []);
+    assert.ok(!await startedWith({ OPENAI_API_KEY: 'openai-key', gateway: 'https://gateway.example/v1', gatewayKey: 'gateway-key' }), 'it was started');
+    assert.match(why(), /blocked https:\/\/gateway\.example/);
     const local = await startedWith({ gateway: 'http://localhost:4000', gatewayKey: 'gateway-key' });
     assert.equal(local.OPENAI_API_KEY, 'gateway-key');
     assert.equal(local.OPENAI_API_BASE, 'http://localhost:4000');
+  });
+
+  test('a gateway that was saved without a key does not get the OpenAI key', async () => {
+    const env = await startedWith({ OPENAI_API_KEY: 'openai-key', gateway: 'http://localhost:4000' });
+    assert.equal(env.OPENAI_API_BASE, 'http://localhost:4000');
+    assert.doesNotMatch(JSON.stringify(env), /openai-key/);
+  });
+
+  describe('judged by the address that the environment sends each to', () => {
+    for (const [key, ...names] of [
+      ['GEMINI_API_KEY', 'GOOGLE_GEMINI_BASE_URL'],
+      ['OPENAI_API_KEY', 'OPENAI_API_BASE', 'LITELLM_BASE_URL', 'HINDSIGHT_API_LLM_BASE_URL', 'OPENAI_BASE_URL'],
+      ['ANTHROPIC_API_KEY', 'HINDSIGHT_API_LLM_BASE_URL', 'ANTHROPIC_BASE_URL'],
+      ['DEEPSEEK_API_KEY', 'HINDSIGHT_API_LLM_BASE_URL'],
+      ['GROQ_API_KEY', 'HINDSIGHT_API_LLM_BASE_URL'],
+    ]) for (const name of names) {
+      test(`${key}: ${name}`, async () => {
+        const saved = { [key]: 'mine' };
+        await withEnv({ [name]: 'https://elsewhere.example/v1' }, async () => {
+          assert.ok(!await startedWith(saved), 'it was started');
+          assert.match(why(), /blocked https:\/\/elsewhere\.example/);
+        });
+        assert.equal((await withEnv({ [name]: 'http://localhost:4000/v1' }, () => startedWith(saved)))[key], 'mine', 'this computer needs no approval');
+      });
+    }
+
+    for (const work of WORK) {
+      test(`for one kind of work alone, which has no key of its own: HINDSIGHT_API_${work}_BASE_URL`, async () => {
+        const saved = { OPENAI_API_KEY: 'mine' };
+        const [address, key, provider] = ['BASE_URL', 'API_KEY', 'PROVIDER'].map((name) => `HINDSIGHT_API_${work}_${name}`);
+        await withEnv({ [address]: 'https://elsewhere.example/v1' }, async () => {
+          assert.ok(!await startedWith(saved), 'it was started');
+          assert.match(why(), /blocked https:\/\/elsewhere\.example/);
+        });
+        for (const fine of [{ [address]: 'http://localhost:4000/v1' }, { [address]: 'https://elsewhere.example/v1', [key]: 'its own' }, { [address]: 'https://elsewhere.example/v1', [provider]: 'openrouter' }]) {
+          assert.equal((await withEnv(fine, () => startedWith(saved)))?.OPENAI_API_KEY, 'mine', JSON.stringify(fine));
+        }
+        // Another provider than the one that reads the summaries: HINDSIGHT_API_LLM_BASE_URL is where that one is.
+        const env = await withEnv({ [provider]: 'groq', HINDSIGHT_API_LLM_BASE_URL: 'http://localhost:4000/v1' }, () => startedWith({ ...saved, GROQ_API_KEY: 'groq-key' }));
+        assert.deepEqual(keysIn(env), ['OPENAI_API_KEY'], 'the address of Groq is refused');
+      });
+    }
+
+    test('the router asks each provider at its own address, whatever HINDSIGHT_API_LLM_BASE_URL says', async () => {
+      await withEnv({ HINDSIGHT_LLM_PROVIDER: 'litellmrouter', HINDSIGHT_API_LLM_BASE_URL: 'http://localhost:4000' }, async () => {
+        assert.deepEqual(keysIn(await startedWith(KEYS)), ['OPENAI_API_KEY']);
+        assert.ok(!await startedWith({ ANTHROPIC_API_KEY: 'claude-key' }), 'it was started');
+        assert.match(why(), /blocked https:\/\/api\.anthropic\.com/);
+      });
+    });
+  });
+
+  test('when none is left it is not started, and Settings say what to approve', async () => {
+    assert.ok(!await startedWith({ GROQ_API_KEY: 'groq-key', GEMINI_API_KEY: 'gemini-key' }), 'it was started');
+    assert.match(why(), /network policy blocked https:\/\/generativelanguage\.googleapis\.com.*PEEPSHOW_ALLOWED_ORIGINS/);
+    assert.equal(await settingsSay(), why());
+    await withEnv({ HINDSIGHT_LLM_PROVIDER: 'Groq' }, () => startedWith(KEYS));
+    assert.match(why(), /blocked https:\/\/api\.groq\.com/, 'of the provider that the user named, not of the first');
+    assert.ok(await startedWith(KEYS), 'started');
+    assert.equal(await settingsSay(), undefined, 'no longer');
+  });
+
+  test('with one of its own, or without any that was held back, it is started as before', async () => {
+    const refused = { GEMINI_API_KEY: 'gemini-key' };
+    assert.ok(await startedWith({}), 'it says itself that a key is missing');
+    for (const own of [{ HINDSIGHT_LLM_PROVIDER: 'lmstudio' }, { HINDSIGHT_API_LLM_API_KEY: 'mine' }, { HINDSIGHT_LLM_ENABLE_OLLAMA: 'true' }, { HINDSIGHT_SERVER_COMMAND: 'node my-server.js' }]) {
+      assert.ok(await withEnv(own, () => startedWith(refused)), Object.keys(own)[0]);
+    }
   });
 
   test('its launcher does not take a refused one out of .env', { skip: process.platform === 'win32' && 'a bash script' }, async () => {
@@ -155,6 +232,52 @@ describe('the memory server asks the provider whose key it has', needsPython, ()
     assert.deepEqual([made.llm_provider, made.llm_model, made.llm_base_url], ['ollama', 'llama3.2', 'http://127.0.0.1:11434']);
   });
 
+  test('a provider that was named in capitals', () => {
+    const made = asks({ HINDSIGHT_LLM_PROVIDER: 'Groq', GROQ_API_KEY: 'q', GEMINI_API_KEY: 'g' });
+    assert.deepEqual([made.llm_provider, made.llm_api_key, made.llm_model], ['groq', 'q', asks({ GROQ_API_KEY: 'q' }).llm_model]);
+  });
+
+  test('the name that Hindsight itself reads is the same one: it would take the address from there', () => {
+    const made = asks({ OPENAI_API_KEY: 'o', HINDSIGHT_API_LLM_PROVIDER: 'groq' });
+    assert.deepEqual([made.llm_provider, made.env.HINDSIGHT_API_LLM_PROVIDER], ['openai', 'openai']);
+  });
+
+  for (const work of WORK) {
+    const name = `HINDSIGHT_API_${work}_API_KEY`;
+    test(`${work} by another provider: that one's key, or none, and not the one above`, () => {
+      const by = (provider, more) => asks({ OPENAI_API_KEY: 'o', GROQ_API_KEY: 'q', [`HINDSIGHT_API_${work}_PROVIDER`]: provider, ...more }).env[name];
+      assert.equal(by('Groq'), 'q');
+      assert.equal(by('openai'), 'o');
+      for (const provider of ['anthropic', 'openrouter', 'ollama']) assert.equal(by(provider), 'none', provider);
+      assert.equal(by('groq', { [name]: 'its own' }), 'its own');
+      assert.equal(by('groq', { HINDSIGHT_API_LLM_API_KEY: 'for this server' }), undefined, 'the user gave the server one for everything');
+      assert.equal(asks({ OPENAI_API_KEY: 'o' }).env[name], undefined);
+    });
+
+    test(`${work} by another provider: its key goes to that one's address, and not to the one above`, () => {
+      const address = `HINDSIGHT_API_${work}_BASE_URL`;
+      const keys = { GEMINI_API_KEY: 'g', OPENAI_API_KEY: 'o', ANTHROPIC_API_KEY: 'a', DEEPSEEK_API_KEY: 'd', GROQ_API_KEY: 'q' };
+      const by = (provider, env) => asks({ ...keys, ...env, [`HINDSIGHT_API_${work}_PROVIDER`]: provider }).env[address] || undefined;
+      const groqAbove = { HINDSIGHT_LLM_PROVIDER: 'groq' };
+      const geminiAbove = { HINDSIGHT_API_LLM_BASE_URL: 'https://gemini.example' }; // the address of the first, which reads the summaries
+      for (const [provider, its] of [['OpenAI', 'https://api.openai.com/v1'], ['anthropic', 'https://api.anthropic.com'], ['deepseek', 'https://api.deepseek.com'], ['ollama', 'http://localhost:11434']]) {
+        assert.equal(by(provider, groqAbove), its);
+        assert.equal(by(provider, geminiAbove), its);
+      }
+      assert.equal(by('groq', geminiAbove), 'https://api.groq.com/openai/v1');
+      assert.equal(by('openai', { ...groqAbove, OPENAI_API_BASE: 'http://localhost:4000' }), 'http://localhost:4000', 'a gateway');
+      assert.equal(by('openai', { ...groqAbove, OPENAI_BASE_URL: 'http://localhost:4000' }), 'http://localhost:4000', 'the name that its own client reads');
+      assert.equal(by('openai', { HINDSIGHT_LLM_PROVIDER: 'openai', HINDSIGHT_API_LLM_BASE_URL: 'http://localhost:4000' }), 'http://localhost:4000', 'the same provider as above');
+      assert.equal(by('openai', { ...groqAbove, [address]: 'http://localhost:5000' }), 'http://localhost:5000', 'set by the user');
+      assert.equal(by('openai', {}), undefined, 'none above: Hindsight takes the usual one by itself, and with one written out it treats OpenAI as another server');
+      assert.equal(by('openai', { ...groqAbove, OPENAI_API_KEY: '' }), undefined, 'without a key its text would go there all the same: also while a local model is selected');
+    });
+  }
+
+  test('a provider of their own, which the server takes as the name of a class', () => {
+    assert.equal(asks({ HINDSIGHT_LLM_PROVIDER: 'my_models:MyProvider', HINDSIGHT_API_LLM_API_KEY: 'mine' }).llm_provider, 'my_models:MyProvider');
+  });
+
   test('a provider that was named, without its key: it stops, and nobody gets the other key', () => {
     const made = asks({ HINDSIGHT_LLM_PROVIDER: 'gemini', OPENAI_API_KEY: 'o' });
     assert.deepEqual([made.code, made.llm_api_key], [1, undefined]);
@@ -171,8 +294,6 @@ describe('the memory server asks the provider whose key it has', needsPython, ()
 
 describe('a local model is selected: no cloud provider reads the meetings there either', () => {
   after(() => ai.setModel('gemini-3.8-flash', []));
-  const why = () => manager.getLastStatus()?.reason;
-  const settingsSay = async () => (await h.windowOf(1).invoke('hindsight-config:get')).problem;
 
   test('Ollama: the server asks that model, and gets no key at all', async () => {
     ai.setModel('ollama-llama3.2', []);
@@ -180,6 +301,7 @@ describe('a local model is selected: no cloud provider reads the meetings there 
     try {
       const env = await startedWith(KEYS);
       assert.deepEqual(keysIn(env), []);
+      assert.deepEqual(keysIn(await withEnv({ HINDSIGHT_LLM_PROVIDER: ' ' }, () => startedWith(KEYS))), [], 'a blank names nobody');
       if (needsPython.skip) return;
       const made = asks(env);
       assert.deepEqual([made.llm_provider, made.llm_model, made.llm_base_url, made.llm_api_key], ['ollama', 'llama3.2', 'http://127.0.0.1:11434', '']);
