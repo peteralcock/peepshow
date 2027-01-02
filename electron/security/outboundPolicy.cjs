@@ -31,7 +31,8 @@ function isBlockedHost(url) {
 }
 function localHost(url) {
   const host = hostName(url);
-  return host === 'localhost' || isLoopbackAddress(host.replace(/^\[|\]$/g, ''));
+  // A client that dials 0.0.0.0 gets this computer too, or nothing at all (Windows).
+  return host === 'localhost' || host === '0.0.0.0' || isLoopbackAddress(host.replace(/^\[|\]$/g, ''));
 }
 function parseNetworkUrl(input) {
   try {

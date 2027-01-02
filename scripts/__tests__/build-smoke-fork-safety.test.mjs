@@ -45,6 +45,12 @@ test("a fork's own pushes get the core scope too, and both legs test the outboun
   }
 });
 
+test("a fork's unpacked Windows build is checked as what it is, and the vendor's as a full one", () => {
+  assert.match(workflow, /run: node scripts\/verify-packaged-local-assets\.mjs --app release\/win-unpacked --platform win32 \$\{\{ steps\.smoke_scope\.outputs\.mode == 'core' && '--without-premium' \|\| '' \}\}\n/);
+  // What is released is always a full build.
+  for (const file of ['release-macos.yml', 'windows-app-check.yml']) assert.doesNotMatch(read(`.github/workflows/${file}`), /--without-premium/, file);
+});
+
 test('a missing premium/ builds the core for development but can never be packaged', () => {
   assert.equal(packageJson.scripts['build:electron'], 'node scripts/build-electron.js');
   assert.match(packageJson.scripts['build:electron:core-smoke'], /NATIVELY_CORE_SMOKE=1/);

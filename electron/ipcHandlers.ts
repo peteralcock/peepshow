@@ -9899,8 +9899,8 @@ export function initializeIpcHandlers(appState: AppState): void {
     // deleted a stored `code_execution: false` and silently re-enabled sending
     // model-generated code to the cloud runner.
     const settings = SettingsManager.getInstance();
-    const stored = settings.get('providerDataScopes');
-    const merged = mergeProviderDataScopes(stored, scopes);
+    const embeddingsWereAllowed = settings.get('providerDataScopes')?.embeddings !== false;
+    const merged = mergeProviderDataScopes(settings.get('providerDataScopes'), scopes);
     if (!settings.set('providerDataScopes', merged as any)) {
       // R-24: the write was refused (degraded settings store). Returning
       // success — and broadcasting below — put every window on a value disk
@@ -9909,7 +9909,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     }
     // The search index read the switch when it chose its model. Until 2027-01-02
     // turning it off changed nothing before the next start of the app.
-    if ((stored?.embeddings !== false) !== (merged.embeddings !== false)) refreshEmbeddings('"Cloud embeddings" switch');
+    if (embeddingsWereAllowed !== (merged.embeddings !== false)) refreshEmbeddings('"Cloud embeddings" switch');
     BrowserWindow.getAllWindows().forEach((win) => {
       if (!win.isDestroyed()) {
         // Broadcast the MERGED object, not the incoming payload: the renderer

@@ -5,8 +5,8 @@ const { createOutboundPolicy, allowChromiumUrl, chromiumResolverRules } = requir
 
 test('offline by default: only loopback network destinations', () => {
   const p = createOutboundPolicy();
-  for (const u of ['http://127.0.0.1:11434/api/chat','http://localhost:5180','ws://127.0.0.1:10086/ws','http://[::1]:8888']) assert.equal(p.allows(u), true, u);
-  for (const u of ['https://api.openai.com/v1/chat/completions','https://127.0.0.1.evil.test','https://10.1.1.1','file:///tmp/test','https://localhost@evil.test','https://bad.test','https://api.natively.software']) assert.equal(p.allows(u), false, u);
+  for (const u of ['http://127.0.0.1:11434/api/chat','http://localhost:5180','ws://127.0.0.1:10086/ws','http://[::1]:8888','http://0.0.0.0:8080/v1']) assert.equal(p.allows(u), true, u);
+  for (const u of ['https://api.openai.com/v1/chat/completions','https://127.0.0.1.evil.test','https://10.1.1.1','file:///tmp/test','https://localhost@evil.test','http://0.0.0.1:8080','http://[::]:8080','http://0.0.0.0.evil.test','https://bad.test','https://api.natively.software']) assert.equal(p.allows(u), false, u);
 });
 test('explicit exact HTTPS origin; no wildcard, path, port or deny-list override', () => {
   const p = createOutboundPolicy('https://api.openai.com, wss://other.test:444 https://api.natively.software https://www.googletagmanager.com https://example.test/path http://unsafe.test');

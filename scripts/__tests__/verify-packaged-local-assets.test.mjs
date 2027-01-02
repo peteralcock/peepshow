@@ -168,8 +168,8 @@ function completePackage(t, platform, arch = 'x64') {
   return { app, unpacked };
 }
 
-function runGate(app, platform) {
-  const result = spawnSync(process.execPath, [SCRIPT, '--app', app, '--platform', platform], { encoding: 'utf8' });
+function runGate(app, platform, ...options) {
+  const result = spawnSync(process.execPath, [SCRIPT, '--app', app, '--platform', platform, ...options], { encoding: 'utf8' });
   return { status: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
@@ -210,6 +210,18 @@ for (const platform of ['darwin', 'win32']) {
       assert.match(output, new RegExp(path.posix.basename(rel).replace('.', '\\.')));
       put(unpacked, rel);
     }
+  });
+
+  test(`${platform}: a core build, which has no premium, passes only when it is said to be one`, (t) => {
+    const { app, unpacked } = completePackage(t, platform);
+    remove(unpacked, 'dist-electron/premium');
+    const { status, output } = runGate(app, platform);
+    assert.equal(status, 1, output);
+    assert.match(output, /deciderWorker\.js/);
+    const core = runGate(app, platform, '--without-premium');
+    assert.equal(core.status, 0, core.output);
+    remove(unpacked, GGUF_WORKER);
+    assert.equal(runGate(app, platform, '--without-premium').status, 1, 'every other worker is still required');
   });
 
   test(`${platform}: a package without one of the libraries the app loads is refused`, (t) => {

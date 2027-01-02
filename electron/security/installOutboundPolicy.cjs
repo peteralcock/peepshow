@@ -12,12 +12,12 @@ if (!globalThis[marker]) {
   // main.ts loads that file, but only after the policy has been made.
   if (!electron.app.isPackaged && process.env.PEEPSHOW_ALLOWED_ORIGINS === undefined) {
     try {
-      const { PEEPSHOW_ALLOWED_ORIGINS } = parseEnv(fs.readFileSync(path.resolve('.env'), 'utf8'));
+      // Without the byte order mark that Windows editors put before the first name.
+      const { PEEPSHOW_ALLOWED_ORIGINS } = parseEnv(fs.readFileSync(path.resolve('.env'), 'utf8').replace(/^\uFEFF/, ''));
       if (PEEPSHOW_ALLOWED_ORIGINS) process.env.PEEPSHOW_ALLOWED_ORIGINS = PEEPSHOW_ALLOWED_ORIGINS;
     } catch { /* no .env */ }
   }
   const { policy, securityFile } = require('./installNodePolicy.cjs');
-  for (const problem of policy.problems) console.warn('[Privacy] ' + problem);
 
   // Utility processes: extensions and the local models.
   const { utilityProcess } = electron;

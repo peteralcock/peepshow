@@ -17,6 +17,8 @@
 //     the artifact's own directory layout (Contents/Resources vs resources/);
 //     --platform is only needed for an already-unpacked --dir output that has
 //     neither wrapper, since detection has nothing to look at in that case.
+//     --without-premium: a core build (premium/ was not checked out), so the
+//     worker under dist-electron/premium/ is not required. Never for a release.
 //
 // Exit code 1 on any missing required asset — including the bundled reranker:
 // REQUIRED_MODEL_FILES below lists all four of its files, so a package missing
@@ -462,7 +464,7 @@ function asarEntry(file) {
   return (rel) => rel.split('/').reduce((node, part) => node?.files?.[part], header);
 }
 
-function verifyPackaged(appArg, platformArg) {
+function verifyPackaged(appArg, platformArg, withoutPremium = false) {
   console.log('[verify-packaged-local-assets] packaged mode:', appArg);
   const { resources, platform: detectedPlatform } = resolveResourcesDir(appArg);
   if (!exists(resources)) {
@@ -536,6 +538,7 @@ function verifyPackaged(appArg, platformArg) {
   }
 
   for (const rel of REQUIRED_WORKER_FILES) {
+    if (withoutPremium && rel.startsWith('dist-electron/premium/')) continue;
     const full = path.join(unpacked, rel);
     if (!exists(full)) errors.push(`Missing unpacked worker: app.asar.unpacked/${rel}`);
   }
@@ -615,7 +618,7 @@ if (isEntryScript(import.meta.url)) {
   const platformIdx = process.argv.indexOf('--platform');
   const platformArg = platformIdx !== -1 ? process.argv[platformIdx + 1] : undefined;
   if (appIdx !== -1 && process.argv[appIdx + 1]) {
-    verifyPackaged(process.argv[appIdx + 1], platformArg);
+    verifyPackaged(process.argv[appIdx + 1], platformArg, process.argv.includes('--without-premium'));
   } else {
     verifySource();
   }

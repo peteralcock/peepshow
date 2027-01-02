@@ -273,7 +273,7 @@ jobs:
 
       - name: Verify packaged local fallback assets (packaged mode, Windows)
         if: runner.os == 'Windows'
-        run: node scripts/verify-packaged-local-assets.mjs --app release/win-unpacked --platform win32
+        run: node scripts/verify-packaged-local-assets.mjs --app release/win-unpacked --platform win32 ${{ steps.smoke_scope.outputs.mode == 'core' && '--without-premium' || '' }}
 
       # native-module/index.js and index.d.ts list both platforms' exports and
       # are kept by hand (NativeBindingsCoverBothPlatforms). build-native.js

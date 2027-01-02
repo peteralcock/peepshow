@@ -41,7 +41,8 @@ shell.openExternal = async (url) => { opened.push(url); }; // what would go to t
 delete process.env.PEEPSHOW_ALLOWED_ORIGINS;
 createRequire(import.meta.url)(path.join(root, 'electron', 'security', 'installOutboundPolicy.cjs'));
 app.disableHardwareAcceleration();
-app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'peepshow-egress-')));
+// The real path: on a Mac the temporary folder is reached through a link.
+app.setPath('userData', fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'peepshow-egress-')));
 app.on('window-all-closed', () => { /* ours to end */ });
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
