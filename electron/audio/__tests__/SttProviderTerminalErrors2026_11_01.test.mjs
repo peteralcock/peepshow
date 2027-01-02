@@ -174,7 +174,7 @@ describe('Deepgram', () => {
 
     test('wiring: probe once when a socket never opened; latch off after the last attempt', () => {
         const src = read('electron/audio/DeepgramStreamingSTT.ts');
-        assert.match(src, /this\.emit\('error', deepgramEventError\(err\)\);/);
+        assert.match(src, /this\.emit\('error', outboundRefusal\(DEEPGRAM_URL\) \?\? deepgramEventError\(err\)\);/);
         assert.match(src, /if \(!opened && this\.shouldReconnect && !this\.handshakeProbed\) \{/);
         assert.match(src, /this\.handshakeProbed = false;\s*this\.connect\(\);/, 'start() re-arms the probe');
         const giveUp = src.slice(src.indexOf('if (this.reconnectAttempts >= RECONNECT_MAX_ATTEMPTS && !this.door.shut) {'));

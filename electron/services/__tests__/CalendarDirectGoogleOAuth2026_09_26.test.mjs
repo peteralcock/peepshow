@@ -615,12 +615,31 @@ test('packaged build: with no env overrides, connect still opens Google with the
     // placeholder and refused to connect.
     const env = setup({ envOverrides: false, tokenResponse: { status: 400, body: { error: 'invalid_grant' } } });
     try {
+        process.env.GOOGLE_CALENDAR_CLIENT_SECRET = CLIENT_SECRET; // the release build bakes its own in
         const flow = env.cm.startAuthFlow();
         flow.catch(() => {});
         await waitFor(() => env.opened.length === 1);
         const clientId = new URL(env.opened[0]).searchParams.get('client_id');
         assert.match(clientId, /^\d+-[a-z0-9]+\.apps\.googleusercontent\.com$/);
         assert.notEqual(clientId, CLIENT_ID, 'this must be the committed default, not the test override');
+    } finally {
+        await env.restore();
+    }
+});
+
+test('a build without the client secret opens no consent page that leads nowhere', async () => {
+    // Google exchanges the code only for a client that sends its secret, and only
+    // the vendor's release machine has the one for the committed client ID. Without
+    // it the user granted the vendor's app access to their calendar for nothing.
+    const env = setup({ envOverrides: false });
+    try {
+        assert.deepEqual(env.cm.getSourceStatuses().find((s) => s.id === 'google'), { id: 'google', state: 'unconfigured' });
+        const said = await env.cm.connectSource('google');
+        assert.match(said, /not set up in this build/);
+        assert.match(said, /link/, 'and it names the way that works');
+        await assert.rejects(env.cm.startAuthFlow(), { message: said }); // the launcher's button
+        assert.deepEqual(env.opened, []);
+        assert.deepEqual(env.fetchCalls, []);
     } finally {
         await env.restore();
     }

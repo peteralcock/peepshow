@@ -150,8 +150,8 @@ export class ElevenLabsStreamingSTT extends EventEmitter {
         super();
         this.apiKey = apiKey;
         
-        // Open a debug file only in development to avoid disk fill-up in production
-        if (process.env.NODE_ENV === 'development') {
+        // A recording of what is sent, only when asked for (as GoogleSTT's).
+        if (process.env.NATIVELY_STT_DUMP === '1') {
             try {
                 const debugPath = path.join(os.homedir(), 'elevenlabs_debug.raw');
                 this.debugWriteStream = fs.createWriteStream(debugPath);

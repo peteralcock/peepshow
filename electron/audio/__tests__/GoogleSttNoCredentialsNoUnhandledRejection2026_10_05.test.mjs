@@ -327,5 +327,5 @@ test('main.ts treats the credentials-unavailable code as a terminal auth failure
   );
   const mainSource = fs.readFileSync(path.resolve(__dirname, '../../main.ts'), 'utf8');
   assert.match(mainSource, /const isAuthError = verdict\.kind === 'auth';/);
-  assert.match(mainSource, /if \(isAuthError \|\| isLocalSttUnavailable\) \{/);
+  assert.match(mainSource, /if \(isAuthError \|\| isLocalSttUnavailable \|\| isBlocked\) \{/);
 });

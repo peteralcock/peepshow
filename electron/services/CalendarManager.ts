@@ -9,6 +9,7 @@ import { cleanEventDescription } from './calendar/calendarSessionMatch';
 import { describeOAuthError, renderOAuthCallbackPage, type OAuthCallbackOutcome } from './oauth/callbackPage';
 import type { CalendarEvent, CalendarEventProvider, CalendarSourceId, CalendarSourceStatus } from './calendar/providers/types';
 import { CalendarSourceError } from './calendar/providers/types';
+import { outboundRefusal } from '../security/refusal';
 import { calendarSourcesFor, createCalendarProviders } from './calendar/providers/registry';
 import { throughLockSync, writeFileAtomicSync } from './outputs/atomicFile';
 import { mergeCalendarEvents } from './calendar/providers/mergeEvents';
@@ -92,6 +93,11 @@ export function calendarOAuthClient(): { id: string; secret: string } {
         id: process.env.GOOGLE_CALENDAR_CLIENT_ID || DEFAULT_CALENDAR_CLIENT_ID,
         secret: process.env.GOOGLE_CALENDAR_CLIENT_SECRET || DEFAULT_CALENDAR_CLIENT_SECRET,
     };
+}
+
+/** A build made from source has no secret: it is in the vendor's release machine only. */
+function canSignIn(client: { id: string; secret: string }): boolean {
+    return Boolean(client.id && client.secret);
 }
 
 function base64Url(buf: Buffer): string {
@@ -291,12 +297,15 @@ export class CalendarManager extends EventEmitter {
 
     public async startAuthFlow(): Promise<void> {
         const client = calendarOAuthClient();
-        // Refuse to start without a client ID — otherwise we'd open a Google
-        // page that says "OAuth client not found", the user never hits the
-        // callback, and the loopback server below leaks.
-        if (!client.id) {
-            throw new Error('Calendar sync is not configured in this build (no Google OAuth client ID).');
+        // Without both, Google's page leads nowhere: no ID, and it says "OAuth
+        // client not found"; no secret, and the user grants access that the code
+        // exchange below then cannot collect.
+        if (!canSignIn(client)) {
+            throw new CalendarConnectError('Google sign-in is not set up in this build. Add your calendar by its link instead, in Settings › Calendar.');
         }
+        // Said before the browser opens: without both of these the sign-in leads nowhere.
+        const refused = outboundRefusal(TOKEN_URL) ?? outboundRefusal(CALENDAR_API);
+        if (refused) throw new CalendarConnectError(refused.message);
 
         // PKCE: only this process knows the verifier, so a code intercepted on
         // the way back is useless to anyone else. `state` ties the callback to
@@ -1329,7 +1338,7 @@ export class CalendarManager extends EventEmitter {
                         ...(this.accountName || this.accountEmail ? { account: (this.accountName || this.accountEmail)! } : {}),
                         ...(this.accountName && this.accountEmail ? { detail: this.accountEmail } : {}),
                     }
-                    : { id, state: 'disconnected' };
+                    : { id, state: canSignIn(calendarOAuthClient()) ? 'disconnected' : 'unconfigured' };
                 return lastRefresh && this.isConnected ? { ...base, lastRefresh } : base;
             }
             const provider = this.providers.find((p) => p.id === id);

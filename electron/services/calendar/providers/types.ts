@@ -62,7 +62,8 @@ export interface CalendarEvent {
  *
  *   connected     reading events
  *   disconnected  can connect
- *   unconfigured  this build has no sign-in for it (Outlook without a client ID)
+ *   unconfigured  this build has no sign-in for it (Outlook without a client ID,
+ *                 Google without its client secret)
  *   notAllowed    the OS refused access (Apple Calendar in Privacy & Security)
  */
 export type CalendarSourceState = 'connected' | 'disconnected' | 'unconfigured' | 'notAllowed';

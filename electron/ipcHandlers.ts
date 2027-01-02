@@ -15,6 +15,8 @@ import { normalizeMeetingSurface } from './utils/meetingSurface';
 import { isDeletableScreenshotPath } from './utils/screenshotPathPolicy';
 import { openInNotepadBlockReason, resumeBlockReason } from './services/meeting/meetingResume';
 import { micSettingsUri } from '../src/lib/micPermissionPolicy.mjs';
+import { outboundRefusal, policyRefusal } from './security/refusal';
+import { explainRefusedLink } from './security/refusedLink';
 import { resolveMacScreenStatus } from '../src/lib/permissionAttentionPolicy.mjs';
 import { applyPermissionsCardEvent, normalizePermissionsCardRecord } from '../src/lib/permissionsCardPolicy.mjs';
 import { guideFactsFromSources } from '../src/lib/onboarding/firstRunGuide.mjs';
@@ -271,7 +273,7 @@ import {
   type DirectAssistRequestInput,
   type DirectAssistStreamEvent,
 } from './direct-assist';
-import { nativelyApiBase } from './services/nativelyApiBase';
+import { DEFAULT_NATIVELY_API_URL, nativelyApiBase } from './services/nativelyApiBase';
 import { nativelyIdentityHeaders } from './services/nativelyIdentity';
 import { startPhonePress, endStoppedPhoneAnswers, PHONE_LABELS, liveHelperLabel, formatCodeCorrection } from './services/phoneMirrorLiveAnswers';
 import { createPressStops } from './services/pressStops';
@@ -458,6 +460,22 @@ export function triggerLicenceRecheck(reason: import('./services/licenceRecheck'
   void licenceRecheck?.trigger(reason);
 }
 
+/**
+ * What a window is told about an error. Only the text crosses, so what our
+ * network policy refused has to be said here: libraries answer "Connection
+ * error." and keep the policy's sentence in `cause`.
+ */
+const errorText = (error: unknown): string =>
+  policyRefusal(error) ?? ((errorBehind(error) as { message?: string })?.message || 'Unknown error');
+/** The handler, except that what it throws over a refusal says so. */
+const explainingRefusals = (listener: (event: any, ...args: any[]) => any) => async (event: any, ...args: any[]): Promise<any> => {
+  try {
+    return await listener(event, ...args);
+  } catch (error) {
+    throw policyRefusal(error) ? new Error(errorText(error)) : error;
+  }
+};
+
 export function initializeIpcHandlers(appState: AppState): void {
   // Each handler as registered, so main can run the very flow a window asks
   // for (the Pro pack restore re-selects a mode through modes:set-active).
@@ -473,6 +491,7 @@ export function initializeIpcHandlers(appState: AppState): void {
     listener: (event: any, ...args: any[]) => Promise<any> | any,
   ) => {
     ipcMain.removeHandler(channel);
+    listener = explainingRefusals(listener);
     ipcMain.handle(channel, notingWork(channel, listener));
     registeredHandlers.set(channel, listener);
   };
@@ -8311,7 +8330,7 @@ export function initializeIpcHandlers(appState: AppState): void {
               // exported constants) — never echo arbitrary provider text here.
               const safe = isCodexAuthError(streamError)
                 ? streamError.message
-                : "The model failed before generating an answer, so I won't guess from your profile. Please try again.";
+                : policyRefusal(streamError) ?? "The model failed before generating an answer, so I won't guess from your profile. Please try again.";
               finalGenerationMode = 'provider_error_no_answer';
               sessionWriteDecision = decideSessionWritePolicy({
                 finalGenerationMode,
@@ -8327,7 +8346,7 @@ export function initializeIpcHandlers(appState: AppState): void {
             }
           } catch (classifyErr: any) { console.warn('[IPC] provider-error classify/fallback skipped:', classifyErr?.message); }
           if (_chatStreams.isLive(senderId, myStreamId)) {
-            const said = (errorBehind(streamError) as { message?: string })?.message || 'Unknown streaming error';
+            const said = errorText(streamError);
             event.sender.send(
               'gemini-stream-error',
               said,
@@ -10985,7 +11004,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         ? 'Authentication failed — check the API key for this provider.'
         : status === 429
           ? 'Rate limited or out of quota for this provider.'
-          : (error?.message || 'Embedding request failed.');
+          : (policyRefusal(error) || error?.message || 'Embedding request failed.');
       return { ok: false, error: 'request_failed', status, message, latencyMs: Date.now() - started };
     }
   });
@@ -13863,6 +13882,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       // A key pasted with a quote, a "> " or a zero-width character in front of
       // it is stored as the key itself, not as that text.
       if (typeof apiKey === 'string' && /natively_sk_/i.test(apiKey)) {
+        if (nativelyApiBase() === DEFAULT_NATIVELY_API_URL) {
+          return { success: false, error: "A Natively key works only with Natively's own server, and Peepshow never connects to it. Use your own AI key, or a model on this computer." };
+        }
         const { normalizePastedKey } = require('../premium/electron/services/licenseVerifyPolicy') as LicenseVerifyPolicyModule;
         apiKey = normalizePastedKey(apiKey);
       }
@@ -18582,9 +18604,10 @@ export function initializeIpcHandlers(appState: AppState): void {
         hostname: parsed.hostname,
       });
       return { ok: false };
-    } catch {
-      // An invalid URL, or the system could not open it. Never log the URL.
+    } catch (error) {
+      // An invalid URL, or the system or the network policy did not open it. Never log the URL.
       console.warn('[IPC] Invalid URL in open-external');
+      explainRefusedLink(error, url, () => appState.getUndetectable());
       return { ok: false };
     }
   });
@@ -20508,9 +20531,9 @@ export function initializeIpcHandlers(appState: AppState): void {
           }
 
           console.error('[RAG] Query error:', error);
-          event.sender.send('rag:stream-error', { meetingId, error: msg });
+          event.sender.send('rag:stream-error', { meetingId, error: errorText(error) });
         }
-        return { success: false, error: error.message };
+        return { success: false, error: errorText(error) };
       } finally {
         activeRAGQueries.delete(queryKey);
       }
@@ -20788,9 +20811,9 @@ export function initializeIpcHandlers(appState: AppState): void {
       return { success: true };
     } catch (error: any) {
       if (error.name !== 'AbortError') {
-        event.sender.send('rag:stream-error', { global: true, error: error.message });
+        event.sender.send('rag:stream-error', { global: true, error: errorText(error) });
       }
-      return { success: false, error: error.message };
+      return { success: false, error: errorText(error) };
     } finally {
       activeRAGQueries.delete(queryKey);
     }
@@ -24021,12 +24044,12 @@ export function initializeIpcHandlers(appState: AppState): void {
         if (_phoneChatLatestId === myPhoneId) answerTracer.ending(phoneAnswerId, streamEnding(nameAnsweringAi(phoneAnswerId, phoneLlmHelper, phoneSignal, err), { error: err }));
         if (_phoneChatLatestId === myPhoneId) {
           try {
-            phoneMirror.publishError(String(myStreamId), err?.message || 'stream error');
+            phoneMirror.publishError(String(myStreamId), errorText(err));
           } catch (_) {}
           // Tagged so the desktop renderer can tell this is a PHONE stream's
           // failure: untagged, it defaced whatever desktop bubble happened to
           // be streaming ("[Error: …]" appended to an unrelated answer).
-          win?.webContents.send('gemini-stream-error', err?.message || 'stream error', { streamId: null, source: 'phone-mirror' });
+          win?.webContents.send('gemini-stream-error', errorText(err), { streamId: null, source: 'phone-mirror' });
         }
       } finally {
         try {

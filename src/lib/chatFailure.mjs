@@ -22,6 +22,8 @@
  * the wording and the translation.
  */
 
+import { policyRefusal } from './policyRefusal.mjs';
+
 const DETAIL_MAX = 240;
 
 /** A thrown value as a string. An object with no message has nothing to say
@@ -140,6 +142,15 @@ const sentenceEnd = (s) => (/[.!?。！？…]$/u.test(s) ? s : `${s}.`);
  * @returns {import('./directAssistFailure.mjs').DirectAssistAnswerFailure}
  */
 export function chatFailureFromError(raw, context = {}) {
+  // Our own network policy's sentence, whole: scrubbing would take out the
+  // origin and the setting, which are what it is there to say.
+  const refused = policyRefusal(raw);
+  if (refused) {
+    const provider = (context.provider || '').trim();
+    return provider
+      ? { provider, code: 'PROVIDER_ERROR', unreachable: true, detail: refused }
+      : { code: 'CHAT_ERROR', message: refused };
+  }
   const source = text(raw);
   const cleaned = scrubErrorText(source);
 
@@ -202,6 +213,7 @@ export function isProviderFailureSentence(text) {
 
 /** The fixed openings of those sentences. Checked against main's source by test. */
 export const PROVIDER_FAILURE_SENTENCE_STARTS = Object.freeze([
+  "Peepshow's network policy blocked ",
   "I couldn't reach the AI provider",
   'The AI provider is rate-limiting requests right now.',
   'The AI provider is unreachable or overloaded right now',

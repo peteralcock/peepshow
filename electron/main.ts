@@ -1570,6 +1570,7 @@ const DESKTOP_CALL_LIVE_SOURCE = Symbol('desktop-call-window')
 import { ProviderStatusRegistry } from './services/ProviderStatusRegistry'
 import { decideToggle, decideDockTransition } from './services/toggleStateReducer'
 import { nativePromptsBlocked } from './services/stealthPromptGate'
+import { explainRefusedLink } from './security/refusedLink';
 import { createForeignWindowCaptureGuard, wrapAsyncDialogs, type ForeignWindowCaptureGuard } from './services/foreignWindowCaptureGuard'
 import { createPresentationMirrorGuard, type PresentationMirrorGuard } from './services/presentationMirrorGuard'
 import { createMirrorShowGate, type GateableWindow } from './services/mirrorShowGate'
@@ -5018,8 +5019,11 @@ export class AppState {
       // restarts a LocalWhisperSTT instance, so "reconnecting" would be a lie
       // the user stares at until they end the call (LOCAL_STT_UNAVAILABLE_CODE).
       const isLocalSttUnavailable = verdict.kind === 'local_unavailable';
+      // Our own network policy refused the provider's server. That holds until
+      // a restart, so the provider is stopped: it would dial on and on.
+      const isBlocked = verdict.kind === 'blocked';
 
-      if (isAuthError || isLocalSttUnavailable) {
+      if (isAuthError || isLocalSttUnavailable || isBlocked) {
         _consecutiveErrors = 0;
         reconnectNotice.settle();
         _lastState = 'failed';
@@ -5030,6 +5034,7 @@ export class AppState {
           error: errorMessage,
           channel: speaker,
         } as SttStatusPayload);
+        if (isBlocked) stt.stop();
         return;
       }
 
@@ -12538,7 +12543,10 @@ async function initializeApp() {
         // tagged and counted exactly like one sent through 'open-external'.
         // Every other link is opened unchanged; if the service cannot be
         // loaded the link still opens.
-        const open = (target: string) => shell.openExternal(target);
+        const open = (target: string) => shell.openExternal(target).catch((error) => {
+          explainRefusedLink(error, target, () => AppState.getInstance().getUndetectable());
+          throw error;
+        });
         let handled: Promise<boolean> | null = null;
         try { handled = require('./services/FunnelTelemetry').funnelTelemetry.openOutgoing(url, 'other', open); } catch { /* analytics never blocks a link */ }
         (handled ?? open(url).then(() => true, () => false))

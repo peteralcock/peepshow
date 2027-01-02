@@ -17,6 +17,7 @@ import { noteTemplateById } from '../../electron/services/meeting/noteTemplates'
 import { answerSources, applyTranscriptEvent, askContext, EMPTY_LIVE_TRANSCRIPT, findInTranscript, listeningBarHeights, liveTranscriptRows, savedMeetingHeading, type AskTurn, type LiveTranscript, type TranscriptHit, type TranscriptLine } from './notes/notepadView';
 import { resumeSpot } from '../../electron/services/meeting/meetingResume';
 import { resumeSavedMeeting } from '../lib/startMeetingRequest';
+import { policyRefusal } from '../lib/policyRefusal.mjs';
 import { TranscriptControls } from './notes/TranscriptControls';
 import { NpPop } from './notes/NpPop';
 import { NOTE_RECIPES, noteRecipeById, parseSlashCommand, recipesFor, searchRecipes, type NoteRecipe } from '../../electron/llm/noteRecipes';
@@ -488,7 +489,7 @@ const NotesWindow: React.FC<{ preview?: NotesWindowPreview }> = ({ preview }) =>
             api.onSttStatusChanged?.((d) => {
                 const key = `stt:${d.channel}`;
                 const msg = d.state === 'failed' && !d.fallback
-                    ? 'Transcription stopped. Check your speech provider in Settings.'
+                    ? `Transcription stopped. ${policyRefusal(d.error) ?? 'Check your speech provider in Settings.'}`
                     : d.state === 'reconnecting' ? 'Transcription is reconnecting…' : null;
                 setProblems((prev) => {
                     if ((prev[key] ?? null) === msg) return prev;

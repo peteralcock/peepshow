@@ -1,4 +1,5 @@
 import type { DirectAssistErrorCode, DirectAssistErrorPayload, DirectAssistFailureInfo } from './types';
+import { policyRefusal } from '../security/refusal';
 import { redactSecretsOnly } from '../utils/redactForLog';
 import { isGeminiStreamCut } from '../llm/geminiStreamCut';
 
@@ -61,6 +62,10 @@ export function normalizeDirectAssistError(error: unknown): DirectAssistError {
   // not recursing removes an unbounded-recursion vector on a cyclic `.cause`.
   const wrapped = (error as any)?.firstProviderError;
   if (wrapped && wrapped !== error) return normalizeDirectAssistError(wrapped);
+
+  // Our own network policy refused it. Asking again changes nothing until the
+  // origin is approved and the app restarted.
+  if (policyRefusal(error)) return new DirectAssistError('PROVIDER_ERROR', 'The selected provider could not complete the request.');
 
   const candidate = error as any;
   if (candidate?.name === 'AntigravityError') {
@@ -337,6 +342,9 @@ export function describeDirectAssistFailure(
   // first rung is the provider the user selected.
   const wrapped = (error as any)?.firstProviderError;
   if (wrapped && wrapped !== error) return describeDirectAssistFailure(wrapped, options);
+
+  const refused = policyRefusal(error);
+  if (refused) return Object.freeze({ detail: refused, unreachable: true as const });
 
   const candidate = error as any;
   if (candidate == null) return NOTHING_TO_ADD;

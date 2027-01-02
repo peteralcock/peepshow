@@ -29,7 +29,7 @@ test('main classifies local_stt_unavailable as terminal (failed), not reconnecti
   const { classifySttError } = await import(new URL('../sttErrorClassifier.mjs', import.meta.url).href);
   assert.equal(classifySttError(Object.assign(new Error('x'), { code: 'local_stt_unavailable' })).kind, 'local_unavailable');
   assert.match(main, /const isLocalSttUnavailable = verdict\.kind === 'local_unavailable';/);
-  assert.match(main, /if \(isAuthError \|\| isLocalSttUnavailable\) \{/);
+  assert.match(main, /if \(isAuthError \|\| isLocalSttUnavailable \|\| isBlocked\) \{/);
   assert.match(whisper, /export const LOCAL_STT_UNAVAILABLE_CODE = 'local_stt_unavailable';/);
 });
 

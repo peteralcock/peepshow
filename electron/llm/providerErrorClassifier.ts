@@ -9,6 +9,7 @@
 //
 // No I/O, no LLM. Inspects an error object and/or the produced text.
 
+import { policyRefusal } from '../security/refusal';
 import { redactSecretsOnly } from '../utils/redactForLog';
 import { PROVIDER_CIRCUIT_OPEN_CODE } from './providerCallBudget';
 
@@ -235,11 +236,13 @@ const TRIAL_ENDED_RE = /\btrial[_ ](?:has[_ ])?(?:expired|ended)\b/i;
 const NO_PROVIDER_RE = /\bNo AI provider configured\b/;
 
 /**
- * The line for a failure that is no provider's fault: the free trial ended,
- * the Natively plan's limit was reached or the plan lapsed, or no AI provider
- * is set up. Null for anything else.
+ * The line for a failure that is no provider's fault: our own network policy
+ * refused the request, the free trial ended, the Natively plan's limit was
+ * reached or the plan lapsed, or no AI provider is set up. Null for anything else.
  */
 export function accountOrSetupUserMessage(err: unknown): string | null {
+  const refused = policyRefusal(err);
+  if (refused) return refused;
   switch (accountOrSetupKind(err)) {
     case 'trial_ended': return 'Your free trial has ended. Pick a plan or add your own keys to keep getting answers.';
     case 'plan_limit': return "You've reached your Natively plan's limit. See Settings › Plans to keep getting answers.";

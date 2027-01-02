@@ -578,7 +578,7 @@ export const CalendarSettings: React.FC = () => {
     const connectLabel = isBusy && busy?.kind === 'connecting' ? t('Connecting…') : src.id === 'ics' && icsDraft !== null ? t('Add') : t('Connect');
     const refreshed = linked ? refreshLabel(src.lastRefresh, now, lang, t) : null;
     const note = src.state === 'unconfigured'
-      ? (src.id === 'outlook' ? t('Not available in this version yet') : t('Needs a newer version of Natively'))
+      ? (src.id === 'apple' ? t('Needs a newer version of Natively') : t('Not set up in this build. Add a calendar link instead.'))
       : src.state === 'notAllowed'
         ? t('Natively isn’t allowed to read your calendars')
         : t(copy.hint);

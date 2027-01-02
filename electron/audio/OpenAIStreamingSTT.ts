@@ -31,6 +31,7 @@ import { isDefaultOpenAiSttBase } from './openaiSttBaseUrl';
 import { currentWhisperGlossaryPrompt, isGlossaryEcho } from './sttContextTerms';
 import { SttReopenMark, type SttErrorReopen } from './sttReopen';
 import { ServerDoor } from './serverDoor';
+import { policyRefusal } from '../security/refusal';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -711,6 +712,11 @@ export class OpenAIStreamingSTT extends EventEmitter {
             console.error(`[OpenAIStreaming] WS error: ${err.message}`);
             // The 'close' event will follow, so we handle reconnect there.
             connectError = err;
+            // Our own network policy refuses every model of this server, and the REST fallback too.
+            if (ws === this.ws && this.isActive && policyRefusal(err)) {
+                this.shouldReconnect = false;
+                this.emit('error', err);
+            }
         });
 
         ws.on('close', (code: number, reason: Buffer) => {

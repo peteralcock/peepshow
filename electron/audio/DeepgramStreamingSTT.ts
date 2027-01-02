@@ -16,6 +16,7 @@ import { isEnglishOnlySttModel, sttModelRejectsLanguage, resolveSttModel } from 
 import { probeDeepgramHandshake, deepgramHandshakeVerdict } from './deepgramHandshakeProbe';
 import { SttReopenMark } from './sttReopen';
 import { ServerDoor } from './serverDoor';
+import { outboundRefusal } from '../security/refusal';
 
 const RECONNECT_BASE_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 30000;
@@ -382,7 +383,7 @@ export class DeepgramStreamingSTT extends EventEmitter {
             this.live.on(LiveTranscriptionEvents.Error, (err: any) => {
                 if (live !== this.live) return; // F-203 stale-connection guard
                 console.error('[DeepgramStreaming] Error:', err);
-                this.emit('error', deepgramEventError(err));
+                this.emit('error', outboundRefusal(DEEPGRAM_URL) ?? deepgramEventError(err));
             });
 
             this.live.on(LiveTranscriptionEvents.Close, (event: any) => {

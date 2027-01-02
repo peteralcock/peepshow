@@ -435,7 +435,7 @@ test('main feeds both captures, opens outages on retryable errors only, and star
     assert.match(main, /this\.googleSTT_User\?\.write\(this\.sttGap\.forMicConnection\(heard\)\);[\s\S]{0,300}this\.sttGap\.onAudio\('mic', heard, gapRate, heard !== chunk\)/);
     // The error hook sits after the terminal (auth / local unavailable) return.
     const err = main.indexOf('this.sttGap.onProviderError(gapSource)');
-    assert.ok(err > main.indexOf('if (isAuthError || isLocalSttUnavailable) {'));
+    assert.ok(err > main.indexOf('if (isAuthError || isLocalSttUnavailable || isBlocked) {'));
     assert.match(main, /if \(provider !== 'none' && !LOCAL_STT_PROVIDERS\.has\(provider\)\) this\.sttGap\.startMeeting\(\)/);
     assert.match(main, /this\._isDraining = true;\s*this\.sttGap\.endMeeting\(\);/);
     assert.match(main, /insertRecoveredTranscript\(\{[\s\S]{0,200}marker: 'recovered'/);

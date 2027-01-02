@@ -8,6 +8,7 @@
  * new one. Events: /me/calendarView over the same window Google is asked for,
  * every page followed (bounded), times in UTC.
  */
+import { outboundRefusal } from '../../../security/refusal';
 import type { CalendarEvent, CalendarEventProvider, CalendarProviderDeps, CalendarSourceStatus } from './types';
 import { CalendarSourceError } from './types';
 import { runLoopbackAuth } from './loopbackOAuth';
@@ -20,6 +21,7 @@ import {
     microsoftClientConfig,
     MICROSOFT_DEAD_GRANT_ERRORS,
     MicrosoftTokenError,
+    microsoftTokenUrl,
     postMicrosoftToken,
     readableMicrosoftReason,
     type MicrosoftClientConfig,
@@ -87,6 +89,9 @@ export class MicrosoftCalendarProvider implements CalendarEventProvider {
     async connect(): Promise<void> {
         const config = this.config();
         if (!config.clientId) throw new CalendarSourceError('Outlook sign-in isn’t available in this version of Natively yet.');
+        // Said before the browser opens: without both of these the sign-in leads nowhere.
+        const refused = outboundRefusal(microsoftTokenUrl(config)) ?? outboundRefusal(GRAPH_API);
+        if (refused) throw new CalendarSourceError(refused.message);
         await runLoopbackAuth({
             page: 'outlook-calendar',
             platform: this.platform,

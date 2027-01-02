@@ -15,6 +15,7 @@
  * model still has the file open; macOS replaces an open file without
  * complaint, so that sentence is simply never reached there.
  */
+import { policyRefusal } from '../../security/refusal';
 
 export type ModelTransferFailureKind =
   | 'cancelled'
@@ -53,6 +54,15 @@ export function describeModelTransferFailure(
 ): { kind: ModelTransferFailureKind; message: string | null } {
   const kind = classifyModelTransferFailure(raw);
   if (kind === 'cancelled') return { kind, message: null };
+
+  // Our own network policy refused it: its sentence names what to approve.
+  const refused = policyRefusal(raw);
+  if (refused) {
+    const failed = action === 'download' ? `${modelName} could not be downloaded.`
+      : action === 'repair' ? `Some of ${modelName}'s files are damaged and could not be downloaded again.`
+        : `${modelName}'s files could not be checked.`;
+    return { kind, message: `${failed} ${refused}` };
+  }
 
   if (action === 'check') {
     return { kind, message: `${modelName}'s files could not be checked. Try again in a moment.` };

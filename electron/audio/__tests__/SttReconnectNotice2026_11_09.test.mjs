@@ -118,7 +118,7 @@ test('main: a retryable error goes through the notice, not straight to the overl
 test('main: every path that settles the channel cancels a pending notice', () => {
   // auth / local unavailable, past the policy (before engage), a final, a
   // stand-in status, a reconnect.
-  assert.match(handler, /if \(isAuthError \|\| isLocalSttUnavailable\) \{\s*_consecutiveErrors = 0;\s*reconnectNotice\.settle\(\);/);
+  assert.match(handler, /if \(isAuthError \|\| isLocalSttUnavailable \|\| isBlocked\) \{\s*_consecutiveErrors = 0;\s*reconnectNotice\.settle\(\);/);
   assert.match(handler, /reconnectNotice\.settle\(\);\s*\n\s*failoverCause = isQuotaError \? 'quota' : 'other';\s*\n\s*if \(failover\.engage\(isQuotaError \? 'quota' : 'errors'\)\) return;/);
   assert.match(main, /_consecutiveErrors = 0; \/\/ Success — reset counter\s*\n\s*reconnectNotice\.settle\(\);/);
   assert.match(main, /onStatus: \(st: FailoverStatus\) => \{[\s\S]{0,200}reconnectNotice\.settle\(\);/);

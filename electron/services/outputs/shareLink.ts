@@ -21,6 +21,7 @@ import type { NotesDocument } from './notesDocument';
 import { nativelyIdentityHeaders } from '../nativelyIdentity';
 import { withNoticesVersion } from '../notices/noticeHooks';
 import { ConnectionError, httpRequest, type FetchLike } from './httpRequest';
+import { policyRefusal } from '../../security/refusal';
 import { readTextFileSync, writeFileAtomicSync, type AtomicFileDeps } from './atomicFile';
 import type { MeetingDeleteHandle, MeetingDeleteTarget } from '../../db/meetingDeleteObservers';
 import type { ConnectionErrorKind, OutputResult, ShareLinkInfo } from '../../../src/types/meetingOutputs';
@@ -320,7 +321,7 @@ export function describeShareError(kind: ConnectionErrorKind | undefined, action
 
 function failed(err: unknown, action: 'create' | 'revoke', ctx: { transcript?: boolean } = {}): OutputResult & { kind: ConnectionErrorKind } {
     const kind: ConnectionErrorKind = err instanceof ConnectionError ? err.kind : 'unknown';
-    return { ok: false, kind, message: describeShareError(kind, action, ctx) };
+    return { ok: false, kind, message: policyRefusal(err) ?? describeShareError(kind, action, ctx) };
 }
 
 export async function createShareLink(payload: SharePayload, opts: ShareApiOptions): Promise<ShareCreateResult> {

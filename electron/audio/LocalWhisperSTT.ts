@@ -1208,7 +1208,8 @@ export class LocalWhisperSTT extends EventEmitter {
             // Mirrors the `← result` log so the partial path is no longer the
             // one silent leg. Distinguishes engine-returned-nothing from
             // filtered from deduped from actually emitted — the four outcomes
-            // that all looked identical as `first-partial: n=0`.
+            // that all looked identical as `first-partial: n=0`. Never the words:
+            // these lines go to natively_debug.log, which people send along.
             const raw = text ?? '';
             const verdict = raw.length === 0
                 ? 'ENGINE RETURNED EMPTY'
@@ -1218,8 +1219,7 @@ export class LocalWhisperSTT extends EventEmitter {
                         ? 'DEDUPED (identical to previous partial)'
                         : 'EMITTED';
             console.log(
-                `[LocalWhisperSTT/${this.channelLabel}] ~ partial: raw=${raw.length}ch ` +
-                `${raw.length > 0 ? JSON.stringify(raw.slice(0, 80)) : ''} → ${verdict}`,
+                `[LocalWhisperSTT/${this.channelLabel}] ~ partial: raw=${raw.length}ch → ${verdict}`,
             );
         }
         if (!cleaned) return;
@@ -1891,8 +1891,7 @@ export class LocalWhisperSTT extends EventEmitter {
                     const raw = msg.text ?? '';
                     console.log(
                         `[LocalWhisperSTT/${this.channelLabel}] ← result: raw=${raw.length}ch ` +
-                        `${raw.length === 0 ? '(ENGINE RETURNED EMPTY)' : JSON.stringify(raw.slice(0, 80))} ` +
-                        `→ ${text ? 'EMITTED' : raw.length > 0 ? 'DROPPED BY filterHallucination' : 'nothing to emit'}`,
+                        `→ ${text ? 'EMITTED' : raw.length > 0 ? 'DROPPED BY filterHallucination' : 'ENGINE RETURNED EMPTY'}`,
                     );
                 }
                 if (text) {

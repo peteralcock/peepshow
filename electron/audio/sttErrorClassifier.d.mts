@@ -1,4 +1,4 @@
-export type SttErrorKind = 'idle' | 'local_unavailable' | 'auth' | 'quota' | 'retry';
+export type SttErrorKind = 'idle' | 'blocked' | 'local_unavailable' | 'auth' | 'quota' | 'retry';
 
 export interface SttErrorDescription {
   /** What the overlay maps (src/lib/sttErrorMapper.ts). */

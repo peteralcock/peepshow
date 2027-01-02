@@ -533,8 +533,8 @@ describe('items 5 and 6: the links file on a busy or broken disk', () => {
 });
 
 describe('item 10: one API address for the whole app', () => {
-    test('NATIVELY_API_URL wins, trailing slashes go, production otherwise', () => {
-        assert.equal(apiBaseMod.nativelyApiBase({}), 'https://api.natively.software');
+    test('NATIVELY_API_URL wins, trailing slashes go; without it the address is one that no server can have', () => {
+        assert.equal(apiBaseMod.nativelyApiBase({}), 'https://natively-disabled.invalid');
         assert.equal(apiBaseMod.nativelyApiBase({ NATIVELY_API_URL: 'http://localhost:3000//' }), 'http://localhost:3000');
     });
     test('no module keeps its own copy of the lookup', () => {

@@ -18,6 +18,7 @@
 //
 // Pure module: no electron imports, safe in a worker and under plain node.
 
+import { policyRefusal } from '../../security/refusal';
 import { VC_REDIST_DOWNLOAD_URL } from './windowsVcRuntime';
 import { ONNX_MAC_UNSUPPORTED_MESSAGE } from './onnxMacSupport';
 
@@ -150,6 +151,9 @@ export function describeLocalModelLoadFailure(
     message: string,
     ctx: LoadFailureContext & { purged?: boolean } = {},
 ): string {
+    // Our own network policy refused it: its sentence names what to approve.
+    const refused = policyRefusal(message);
+    if (refused) return `The local model could not be downloaded. ${refused}`;
     switch (classifyLocalModelLoadFailure(message, ctx)) {
         case 'unsupported-macos':
             return ONNX_MAC_UNSUPPORTED_MESSAGE;

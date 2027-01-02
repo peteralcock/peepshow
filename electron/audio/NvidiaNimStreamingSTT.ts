@@ -4,6 +4,7 @@ import { createNvcfStreamingRecognize, NVCF_GRPC_TARGET } from './rivaProto';
 import { RealtimeSilenceTail } from './realtimeSilenceTail';
 import { SttReopenMark } from './sttReopen';
 import { ServerDoor } from './serverDoor';
+import { outboundRefusal } from '../security/refusal';
 import {
   DEFAULT_NVIDIA_NIM_STT_MODEL,
   NVIDIA_NIM_STT_MODEL_CONFIG,
@@ -36,8 +37,10 @@ export const NVIDIA_NIM_HEALTHY_STREAM_MS = 5000;
  */
 const NVIDIA_NIM_TERMINAL_GRPC_CODES = new Set([7, 16]);
 
-/** A stream error as an Error main can act on (terminal for the codes above). */
+/** A stream error as an Error main can act on (terminal for the codes above, and when our network policy refuses NVIDIA's server). */
 export function nvidiaNimStreamError(error: unknown): Error {
+  const refused = outboundRefusal(`https://${NVCF_GRPC_TARGET}`);
+  if (refused) return Object.assign(refused, { terminal: true });
   const err = error instanceof Error ? error : new Error(String((error as any)?.message ?? error ?? 'NVIDIA NIM stream error'));
   const code = (err as any).code;
   if (typeof code === 'number' && NVIDIA_NIM_TERMINAL_GRPC_CODES.has(code)) (err as any).terminal = true;

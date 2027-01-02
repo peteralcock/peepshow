@@ -38,6 +38,7 @@
 
 import { repeatsLiveText, type SttSource } from './sttGapRecovery';
 import { providerHasPendingWork, sttTailTimingFor, type SttTailTiming } from './sttTailTiming';
+import { policyRefusal } from '../security/refusal';
 
 /** The provider surface used here (main's STTProvider shares it). */
 export interface LiveStt {
@@ -173,8 +174,8 @@ export function failoverNotice(primary: string, fallback: string, cause: Failove
 }
 
 /**
- * Errors no retry fixes: a refused key or account, or a local model that could
- * not start. The same classes main treats as terminal for the primary.
+ * Errors no retry fixes: a refused key or account, a server that our network
+ * policy refuses, or a local model that could not start. The same classes main treats as terminal for the primary.
  */
 export function isTerminalSttError(err: unknown): boolean {
     const e = err as { message?: string; code?: unknown; response?: { status?: number } } | null;
@@ -185,7 +186,8 @@ export function isTerminalSttError(err: unknown): boolean {
         || msg.includes('invalid api')
         || msg.includes('authentication')
         || e?.code === 'google_stt_credentials_unavailable'
-        || e?.code === 'local_stt_unavailable';
+        || e?.code === 'local_stt_unavailable'
+        || policyRefusal(err) !== null;
 }
 
 /**

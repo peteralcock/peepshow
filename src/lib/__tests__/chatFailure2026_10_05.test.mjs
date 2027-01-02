@@ -178,9 +178,11 @@ test("Natively's own plan running out is said as that, with no AI Providers butt
 });
 
 test("the engine's own failure sentences are recognised, and still match main's source", () => {
-  const main = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../electron/llm/providerErrorClassifier.ts'), 'utf8');
+  const electron = path.join(path.dirname(fileURLToPath(import.meta.url)), '../../../electron');
+  const main = fs.readFileSync(path.join(electron, 'llm/providerErrorClassifier.ts'), 'utf8');
+  const policy = fs.readFileSync(path.join(electron, 'security/outboundPolicy.cjs'), 'utf8');
   for (const start of PROVIDER_FAILURE_SENTENCE_STARTS) {
-    assert.ok(main.includes(start), `main no longer says: ${start}`);
+    assert.ok(main.includes(start) || policy.includes(start), `main no longer says: ${start}`);
     assert.equal(isProviderFailureSentence(`${start} and the rest of it.`), true);
   }
   // Every sentence providerFailureUserMessage can return is covered.

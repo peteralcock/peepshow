@@ -7,6 +7,8 @@
  * Categories are checked in priority order — first match wins.
  */
 
+import { policyRefusal } from './policyRefusal.mjs';
+
 export interface SttErrorCategory {
     /** Short user-facing title (e.g. "Authentication Failed") */
     title: string;
@@ -28,6 +30,7 @@ export type SttErrorCategoryId =
     | 'session_conflict'
     | 'secure_connection_blocked'
     | 'local_model'
+    | 'blocked'
     | 'provider_error';
 
 /**
@@ -90,6 +93,11 @@ const LOCAL_SLOW_BODY = 'This local model is too slow for this computer, so text
  */
 export function categorizeSttError(rawError: string): SttErrorCategory {
     const lower = rawError.toLowerCase();
+
+    // Before everything else: the app itself refused the connection, and says
+    // which origin to approve. No provider, key or network is at fault.
+    const refusal = policyRefusal(rawError);
+    if (refusal) return { title: 'Blocked by the Network Policy', body: refusal, category: 'blocked' };
 
     // 0. Google STT with no usable service-account key. GoogleSTT sends its
     // own worded message for this (credentialsUnavailableError); "API key"

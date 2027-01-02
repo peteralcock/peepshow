@@ -28,6 +28,7 @@ import { ACCOUNT_LOGIN_RISK_RU, ACCOUNT_LOGIN_RISK_ZH, ACCOUNT_LOGIN_RISK_JA, AC
 import { PURCHASE_REASON_RU, PURCHASE_REASON_ZH, PURCHASE_REASON_JA, PURCHASE_REASON_ES, PURCHASE_REASON_PT } from './i18n.purchaseReason';
 import { FOUND_US_RU, FOUND_US_ZH, FOUND_US_JA, FOUND_US_ES, FOUND_US_PT } from './i18n.foundUs';
 import { XMAS_THEME_RU, XMAS_THEME_ZH, XMAS_THEME_JA, XMAS_THEME_ES, XMAS_THEME_PT } from './i18n.xmasTheme';
+import { PEEPSHOW_RU, PEEPSHOW_ZH, PEEPSHOW_JA, PEEPSHOW_ES, PEEPSHOW_PT } from './i18n.peepshow';
 
 // English source string → translation. Each dictionary is a record keyed by the
 // English source. The per-language GENERATED file (parallel-agent output) is
@@ -58,6 +59,7 @@ const RU: Record<string, string> = {
     ...PURCHASE_REASON_RU,
     ...FOUND_US_RU,
     ...XMAS_THEME_RU,
+    ...PEEPSHOW_RU,
     // ── Settings sidebar / navigation ──
     'General': 'Основные',
     'AI Providers': 'AI-провайдеры',
@@ -320,6 +322,7 @@ const ZH: Record<string, string> = {
     ...PURCHASE_REASON_ZH,
     ...FOUND_US_ZH,
     ...XMAS_THEME_ZH,
+    ...PEEPSHOW_ZH,
     'Language': '语言',
     'English': '英语',
     'Russian': '俄语',
@@ -357,6 +360,7 @@ const JA: Record<string, string> = {
     ...PURCHASE_REASON_JA,
     ...FOUND_US_JA,
     ...XMAS_THEME_JA,
+    ...PEEPSHOW_JA,
     'Language': '言語',
     'English': '英語',
     'Russian': 'ロシア語',
@@ -393,6 +397,7 @@ const ES: Record<string, string> = {
     ...PURCHASE_REASON_ES,
     ...FOUND_US_ES,
     ...XMAS_THEME_ES,
+    ...PEEPSHOW_ES,
     'Language': 'Idioma',
     'English': 'Inglés',
     'Russian': 'Ruso',
@@ -429,6 +434,7 @@ const PT: Record<string, string> = {
     ...PURCHASE_REASON_PT,
     ...FOUND_US_PT,
     ...XMAS_THEME_PT,
+    ...PEEPSHOW_PT,
     'Language': 'Idioma',
     'English': 'Inglês',
     'Russian': 'Russo',

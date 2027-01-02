@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import { RECOGNITION_LANGUAGES, EnglishVariant } from '../config/languages';
 import { getSttContextTerms, googleSpeechContexts } from './sttContextTerms';
+import { outboundRefusal } from '../security/refusal';
 
 /**
  * The Google client, loaded when the first GoogleSTT is constructed. main.ts
@@ -707,6 +708,15 @@ export class GoogleSTT extends EventEmitter {
                 this.isConnecting = false;
                 this.isStreaming = false;
                 this.stream = null;
+
+                // gRPC says only that it could not resolve the name. Nothing
+                // changes before a restart, so write() opens no other stream.
+                const refused = outboundRefusal('https://speech.googleapis.com');
+                if (refused) {
+                    this.isFatalError = true;
+                    this.emit('error', refused);
+                    return;
+                }
 
                 const grpcCode = (err as any)?.code;
 

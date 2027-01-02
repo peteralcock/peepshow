@@ -9,6 +9,7 @@
  * FETCH_TIMEOUT_MS, and at most once a minute however often the Launcher and
  * Settings ask (they each poll every minute). icsParser.ts reads it.
  */
+import { policyRefusal } from '../../../security/refusal';
 import type { CalendarEvent, CalendarEventProvider, CalendarProviderDeps, CalendarSourceStatus } from './types';
 import { CalendarSourceError } from './types';
 import { readIcsCalendar } from './icsParser';
@@ -123,6 +124,8 @@ export class IcsCalendarProvider implements CalendarEventProvider {
         try {
             text = await fetchIcsText(this.deps.fetch, url);
         } catch (error) {
+            const refused = policyRefusal(error);
+            if (refused) throw new CalendarSourceError(refused);
             const reason = error instanceof IcsFetchError ? error.reason : 'network';
             if (reason === 'too_large') throw new CalendarSourceError('This calendar is too large to read (over 5 MB).');
             if (reason === 'http') throw new CalendarSourceError('Natively couldn’t open this link. Check that it is the private or public address and try again.');

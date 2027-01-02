@@ -66,6 +66,7 @@ import {
   opencodeRejectsReasoning,
 } from './llm/opencode/errors'
 import { filterOllamaGenerationModels } from "./llm/ollamaGenerationModels"
+import { policyRefusal } from "./security/refusal"
 import { isProviderErrorProse } from "./llm/streamFallbackEngine"
 import {
   runStreamingVisionFallback,
@@ -4281,6 +4282,7 @@ export class LLMHelper {
       return out;
     } catch (error: any) {
       console.error("[LLMHelper] Error calling Ollama:", error?.message || error);
+      if (policyRefusal(error)) throw error;
       throw new Error(`Failed to connect to Ollama: ${error.message}. Make sure Ollama is running on ${this.ollamaUrl}`);
     }
   }
@@ -13388,6 +13390,9 @@ let isMultimodal = !!(imagePaths?.length);
         abortSignal ? AbortSignal.any([abortSignal, fastCtl.signal]) : fastCtl.signal, false, fastTurn)
       : null;
     if (fastTurn && !fastPick) fastTurn.answered = 'active';
+    // The last provider error seen on the way down, so an exhausted chain can say
+    // "the providers failed" rather than "none is configured" (F-ACC-10).
+    let lastProviderError: unknown = null;
     let fastPickFailed = false;
     if (fastPick) {
       console.log(`[LLMHelper] ⚡️ Fast Response Mode (Streaming): answering on ${fastPick.auto ? 'the Auto fast tier' : 'the Background Model'} (${fastPick.modelId})`);
@@ -13407,6 +13412,7 @@ let isMultimodal = !!(imagePaths?.length);
         if (fastTurn) fastTurn.answered = 'rescued';
         this.noteFastPickFailure(fastPick, e);
         fastPickFailed = true;
+        lastProviderError = e;
         this.noteAiFailed(abortSignal, e);
         console.warn("[LLMHelper] Background Model fast answer failed, falling back:", e?.message);
       }
@@ -13826,6 +13832,7 @@ let isMultimodal = !!(imagePaths?.length);
           this._groqLocalDisabled = true;
           console.warn('[LLMHelper] Local Groq key rejected (401) — disabling local Groq for the rest of this session.');
         }
+        lastProviderError = e;
         this.noteAiFailed(abortSignal, e);
         if (isOverCapacity) {
           console.warn('[LLMHelper] Groq over capacity (413/429), falling through to Natively/Gemini cascade:', msg.slice(0, 120));
@@ -13857,9 +13864,6 @@ let isMultimodal = !!(imagePaths?.length);
     // winner does not change answer STYLE — only who serves it. Multimodal with
     // images keeps the dedicated Groq-multimodal path (vision is handled by the
     // separate vision fallback when a vision model is selected).
-    // The last provider error seen on the way down, so an exhausted chain can say
-    // "the providers failed" rather than "none is configured" (F-ACC-10).
-    let lastProviderError: unknown = null;
     if (this.currentModelId === 'natively') {
       // Bug found during Phase 2 harness investigation (2026-07-27): this gate
       // used to check CredentialsManager.getNativelyApiKey() directly, which

@@ -35,6 +35,7 @@ import {
   rollingTranscriptWithPartial,
 } from '../../electron/utils/rollingTranscriptState.ts';
 import { categorizeSttError, sttConnectionCause, sttLocalModelCause } from '../lib/sttErrorMapper';
+import { policyRefusal } from '../lib/policyRefusal.mjs';
 import { splitGistLine, splitGistLineStreaming, collapseBlockGaps } from '../lib/displayMarkup';
 import { resumedChatMessages, resumedDirectHistory } from '../lib/resumedChat.mjs';
 
@@ -12825,6 +12826,8 @@ Provide only the answer, nothing else.`;
   // What to do depends on why. An antivirus re-signing the connection, or a
   // firewall dropping it, was reported as "check your provider and its key",
   // and a customer reinstalled ten times before turning their antivirus off.
+  // Our own network policy comes first: it says itself what to approve.
+  const sttRefusal = policyRefusal(sttUserStatus === 'failed' ? sttUserError : '') ?? policyRefusal(sttInterviewerStatus === 'failed' ? sttInterviewerError : '');
   const sttConnectionAdvice = (() => {
     const cause = sttConnectionCause([
       sttUserStatus === 'failed' || sttUserStatus === 'reconnecting' ? sttUserError : '',
@@ -12890,7 +12893,7 @@ Provide only the answer, nothing else.`;
                 : sttUserStatus === 'failed'
                   ? t('Your microphone is no longer being transcribed.')
                   : t('Interviewer audio is no longer being transcribed.')
-            } ${sttConnectionAdvice ?? sttLocalModelAdvice ?? t('Check your transcription provider and its key in Settings.')}`,
+            } ${sttRefusal ?? sttConnectionAdvice ?? sttLocalModelAdvice ?? t('Check your transcription provider and its key in Settings.')}`,
             key: sttStoppedKey(sttUserStatus, sttInterviewerStatus),
           }
         : sttReconnecting && !sttFailed

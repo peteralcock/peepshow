@@ -17,6 +17,8 @@
 // verdict (Natively trial_expired, Soniox 401/402, Google PERMISSION_DENIED)
 // sent one error and left the overlay on "reconnecting" for good.
 
+import { policyRefusal } from '../../src/lib/policyRefusal.mjs';
+
 /** Words that mean the key or account is refused: retrying cannot help. */
 const AUTH_MARKERS = [
     'auth_timeout',
@@ -99,6 +101,7 @@ export function describeSttError(err) {
  * kind:
  *   'idle'              a provider's no-audio timeout; the next chunk reconnects
  *   'local_unavailable' a local model that could not start (terminal)
+ *   'blocked'           our own network policy refused the provider's server (terminal)
  *   'auth'              key/account refused, or the provider has stopped (terminal)
  *   'quota'             out of credit or over quota (a stand-in may take over)
  *   'retry'             anything else: reconnecting, failed after five
@@ -112,6 +115,9 @@ export function classifySttError(err) {
     if (code === 11 || /Audio Timeout Error/i.test(message)) {
         return { kind: 'idle', errorMessage: message, httpStatus: 0 };
     }
+
+    const refusal = policyRefusal(err);
+    if (refusal) return { kind: 'blocked', errorMessage: refusal, httpStatus: 0 };
 
     const { errorMessage, httpStatus } = describeSttError(err);
     const text = `${errorMessage} ${message}`.toLowerCase();
