@@ -18,7 +18,7 @@ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 const button = (app, text) => app.body.querySelectorAll('button').find((b) => b.textContent.trim().startsWith(text));
 const NO_SIGN_IN = 'Not set up in this build. Add a calendar link instead.';
 const CODE_RUNS = 'Run generated code on this computer against test cases, and self-correct. The code can reach your files and the network.';
-const MEMORY_KEYS = 'Starts the companion with Natively and hands it the keys of the AI providers you approved. It is a program of its own, outside the network policy.';
+const MEMORY_READER = 'Starts the companion with Natively. An AI reads each meeting summary in it: the Ollama model you selected, or else an AI provider you approved, with your key. It is a program of its own, outside the network policy.';
 const ORIGIN = 'This project is based on Natively, originally developed by Natively AI Private Limited.';
 
 for (const platform of ['darwin', 'win32']) describe(platform, () => {
@@ -39,15 +39,29 @@ for (const platform of ['darwin', 'win32']) describe(platform, () => {
     await page.unmount();
   });
 
-  test('the switch that starts the memory server says which keys it gets', async () => {
+  /** Settings > Intelligence with this memory server set up. */
+  async function openMemory(server) {
     const app = await loadReal(`export { IntelligenceSettings } from './src/components/settings/IntelligenceSettings';`, { platform, api: {
       getIntelligenceFlags: async () => [],
-      getHindsightConfig: async () => ({ baseUrl: 'http://localhost:8888', hasApiKey: false, autoStart: false, llmProvider: '', available: false, mode: 'local', synthetic: true, explicitlyDisabled: false, authFailed: false }),
+      getHindsightConfig: async () => ({ baseUrl: 'http://localhost:8888', hasApiKey: false, autoStart: false, llmProvider: '', available: false, mode: 'local', synthetic: true, explicitlyDisabled: false, authFailed: false, ...server }),
     } });
     const page = await app.mount(app.IntelligenceSettings, {});
     await app.settle(50);
+    return { app, page };
+  }
+
+  test('the switch that starts the memory server says which AI reads the summaries there', async () => {
+    const { app, page } = await openMemory({});
     await app.click(app.body.querySelectorAll('button').find((b) => /^(Set up|Edit setup)$/.test(b.textContent.trim())));
-    assert.ok(app.body.textContent.includes(MEMORY_KEYS));
+    assert.ok(app.body.textContent.includes(MEMORY_READER));
+    await page.unmount();
+  });
+
+  test('a memory server that the app cannot reach: the notice says why, at once', async () => {
+    const problem = "Peepshow's network policy blocked https://memory.example. To allow it, add that origin to PEEPSHOW_ALLOWED_ORIGINS and restart Peepshow.";
+    const { app, page } = await openMemory({ baseUrl: 'https://memory.example', mode: 'cloud', synthetic: false, problem });
+    assert.ok(app.body.textContent.includes(problem));
+    assert.doesNotMatch(app.body.textContent, /Make sure it’s running/, 'it may well be running');
     await page.unmount();
   });
 
@@ -106,7 +120,7 @@ test('these texts are translated, and reach the tables', async () => {
   const ours = await import('../../i18n.peepshow.ts');
   for (const lang of ['RU', 'ZH', 'JA', 'ES', 'PT']) {
     const table = ours[`PEEPSHOW_${lang}`];
-    for (const en of ['This build sends none. Diagnostics stay in a log on this computer.', NO_SIGN_IN, CODE_RUNS, MEMORY_KEYS, update]) {
+    for (const en of ['This build sends none. Diagnostics stay in a log on this computer.', NO_SIGN_IN, CODE_RUNS, MEMORY_READER, update]) {
       assert.ok(table[en] && table[en] !== en, `${lang}: ${en}`);
       assert.doesNotMatch(table[en], /[–—]/);
     }

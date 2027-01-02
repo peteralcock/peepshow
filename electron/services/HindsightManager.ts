@@ -27,11 +27,13 @@
 // CredentialsManager and maps every configured AI provider key into the env vars that
 // hindsight-start.sh + hindsight-llm-config.mjs expect. This is the ONLY way the packaged
 // app can forward keys — CredentialsManager encrypts them at rest and they never live in
-// process.env. The child inherits process.env PLUS these injected keys; the shell script
-// then builds a litellm.Router chain from whatever subset is present. Keys of providers
-// that the network policy refuses are left out (withoutRefusedKeys).
+// process.env. The child inherits process.env PLUS these injected keys; the server then
+// asks the first provider whose key is there (hindsight-dev-server.py). Keys of providers
+// that the network policy refuses are left out (withoutRefusedKeys), and every key while a
+// local model is selected: then the server asks that model (localModelEnv).
 
 import { outboundRefusal } from '../security/refusal';
+import { ollamaCloudRefusal } from '../llm/ollamaCloudModels';
 import type { HindsightConfig } from '../intelligence/memory/HindsightClientAdapter';
 import type { MeetingDeleteTarget } from '../db/meetingDeleteObservers';
 import type { ChildProcess } from 'child_process';
@@ -64,15 +66,48 @@ const KEY_GOES_TO: Record<string, (env: NodeJS.ProcessEnv) => string> = {
 /**
  * The server is a program of its own, which the network policy does not reach,
  * but it can only ask a provider whose key it has. A key for a refused address
- * stays here, and the launcher is told not to take it out of .env.
+ * stays here, and every key while a local model is to read there (`localOnly`).
+ * The launcher is told not to take it out of .env.
  */
-function withoutRefusedKeys(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const refused = Object.keys(KEY_GOES_TO).filter((key) => outboundRefusal(KEY_GOES_TO[key](env)));
-  const held = refused.filter((key) => env[key]);
-  if (held.length) console.warn(`[HindsightManager] not handed to the memory server, because the network policy refuses their addresses: ${held.join(', ')}`);
+function withoutRefusedKeys(env: NodeJS.ProcessEnv, localOnly: boolean): NodeJS.ProcessEnv {
+  const refused = Object.keys(KEY_GOES_TO).filter((key) => localOnly || outboundRefusal(KEY_GOES_TO[key](env)));
+  // Windows takes the name of a variable in any letter case.
+  const held = Object.keys(env).filter((name) => refused.includes(name.toUpperCase()));
+  if (held.length) console.warn(`[HindsightManager] not handed to the memory server, because ${localOnly ? 'a local model is selected' : 'the network policy refuses their addresses'}: ${held.join(', ')}`);
   const kept = { ...env, PEEPSHOW_REFUSED_KEYS: refused.join(' ') };
-  for (const key of refused) delete (kept as NodeJS.ProcessEnv)[key];
+  for (const name of held) delete (kept as NodeJS.ProcessEnv)[name];
   return kept;
+}
+
+/**
+ * The selected model while it works alone (LLMHelper.selectionWorksAlone): no
+ * cloud provider reads the meetings then, so none may read them in the memory
+ * server. `ollama` is missing for a server of the user's own. Null while a
+ * cloud model is selected.
+ */
+interface LocalModel { name: string; ollama?: string }
+function selectedLocalModel(): LocalModel | null {
+  const helper = (globalThis as unknown as { __nativelyGetLLMHelper?: () => import('../LLMHelper').LLMHelper }).__nativelyGetLLMHelper?.();
+  const id = helper?.localSelectionId();
+  if (!id) return null;
+  return { name: helper!.getCurrentModel(), ollama: id.startsWith('ollama-') ? id.slice('ollama-'.length) : undefined };
+}
+/** As in ProcessingHelper. */
+const ollamaAddress = () => process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
+/** The AI that the user named for the memory server itself. It stands, whatever model is selected in the app. */
+const namedByTheUser = () => Boolean(process.env.HINDSIGHT_LLM_PROVIDER);
+
+function localModelEnv({ ollama }: LocalModel): Record<string, string> {
+  if (!ollama || namedByTheUser()) return {};
+  return { HINDSIGHT_LLM_PROVIDER: 'ollama', HINDSIGHT_LLM_MODEL: ollama, HINDSIGHT_LLM_OLLAMA_BASE: ollamaAddress() };
+}
+
+/** Why the memory server cannot ask the selected local model, or null. */
+async function whyLocalModelCannotServe(): Promise<string | null> {
+  const local = selectedLocalModel();
+  if (!local || namedByTheUser()) return null;
+  if (!local.ollama) return `${local.name} is selected, and the memory server cannot use it. Select an Ollama model or a cloud model in Settings > AI Providers, then restart the app.`;
+  return (outboundRefusal(ollamaAddress()) ?? await ollamaCloudRefusal(ollamaAddress(), local.ollama))?.message ?? null;
 }
 
 /**
@@ -131,6 +166,8 @@ export class HindsightManager {
   /** True only when WE spawned the server (so we kill it on quit). A user-run or Cloud
    *  server is never app-managed and is left running. */
   private isAppManaged = false;
+  /** We started it while a cloud model was selected: that provider reads each summary the server gets. */
+  private cloudReads = false;
   private serverProcess: ChildProcess | null = null;
   private pollInterval: NodeJS.Timeout | null = null;
   private spawnAttempts = 0;
@@ -144,6 +181,8 @@ export class HindsightManager {
    * it through `hindsight:get-status` instead of missing a boot-time failure.
    */
   private lastStatus: { state: string; reason?: string; logPath?: string; at: number } | null = null;
+  /** Why start() left the server alone, beside a local model. */
+  private notStarted: string | null = null;
 
   /** The last lifecycle status broadcast, or null before the first. */
   getLastStatus(): { state: string; reason?: string; logPath?: string; at: number } | null {
@@ -318,6 +357,12 @@ export class HindsightManager {
     }
   }
 
+  /** Why nobody answers at the address, where the app knows it. Settings says this instead of "make sure it's running". */
+  problem(): string | undefined {
+    const cfg = this.getHindsightConfig();
+    return (cfg && outboundRefusal(cfg.baseUrl)?.message) ?? this.notStarted ?? undefined;
+  }
+
   /** True when the most recent healthCheck saw 401/403 within AUTH_FAILURE_TTL_MS. */
   isAuthFailed(): boolean {
     if (!this.lastAuthFailedAt) return false;
@@ -361,6 +406,15 @@ export class HindsightManager {
   private db() {
     const { DatabaseManager } = require('../db/DatabaseManager') as typeof import('../db/DatabaseManager');
     return DatabaseManager.getInstance().getDb();
+  }
+
+  /**
+   * May the summary of a meeting go to the server? Not the one that a local model wrote
+   * (`localModel`), while a cloud provider would read it there. A server that the user runs,
+   * or Hindsight Cloud, is their own choice for every meeting.
+   */
+  takesSummaryBy(localModel: string | undefined): boolean {
+    return !(localModel && this.isAppManaged && this.cloudReads);
   }
 
   /** This meeting's summary is about to be sent to the server (MeetingPersistence). */
@@ -623,6 +677,7 @@ export class HindsightManager {
       // children both binding port 8888. The pendingStart boolean closes that window.
       if (this.serverProcess || this.pendingStart) return;
       this.pendingStart = true;
+      this.notStarted = null;
       this.reapPreviousManagedServer();
       const cfg = this.getHindsightConfig();
       if (!cfg) return;                 // no baseUrl → feature off, stay Noop
@@ -683,6 +738,13 @@ export class HindsightManager {
         return;
       }
 
+      this.notStarted = await whyLocalModelCannotServe();
+      if (this.notStarted) {
+        console.warn('[HindsightManager] not started:', this.notStarted);
+        this.broadcastStatus('spawn-failed', this.notStarted);
+        return;
+      }
+
       console.log('[HindsightManager] server not detected — auto-starting:', cmd);
       this.broadcastStatus('spawning');
       this.spawnServer(cmd);
@@ -703,12 +765,12 @@ export class HindsightManager {
    *
    * The packaged app never exposes user credentials in process.env — they live in
    * CredentialsManager (encrypted on disk). This method reads every configured AI
-   * provider key and maps it to the standard env var that hindsight-llm-config.mjs
-   * (and transitively litellm) expects. The result is merged with process.env so the
-   * child gets the full ambient env PLUS the credential overrides.
+   * provider key and maps it to the standard env var that hindsight-dev-server.py
+   * expects. The result is merged with process.env so the child gets the full
+   * ambient env PLUS the credential overrides.
    *
    * Provider priority mirrors hindsight-llm-config.mjs:
-   *   Gemini → OpenAI → Anthropic → DeepSeek → Groq → LiteLLM gateway → Ollama
+   *   Gemini → OpenAI or LiteLLM gateway → Anthropic → DeepSeek → Groq
    *
    * Never throws — a missing CredentialsManager (e.g. test environment) is silently
    * handled and the child falls back to env-var defaults (dev .env path).
@@ -753,26 +815,14 @@ export class HindsightManager {
         }
       }
 
-      // Ollama — no API key; signal availability via the enable flag and pass the base URL.
-      // LLMHelper always defaults to 127.0.0.1:11434 when OLLAMA_URL is unset; mirror that.
-      const ollamaUrl = process.env.OLLAMA_URL || 'http://127.0.0.1:11434';
-      // Only enable Ollama for Hindsight when the app is actively using it (avoid forcing
-      // a heavyweight local model when the user has cloud keys configured).
-      try {
-        const { llmHelper } = require('../LLMHelper') as { llmHelper: { isUsingOllama(): boolean } };
-        if (llmHelper?.isUsingOllama?.()) {
-          extra.HINDSIGHT_LLM_ENABLE_OLLAMA = 'true';
-          extra.HINDSIGHT_LLM_OLLAMA_BASE = ollamaUrl;
-        }
-      } catch { /* LLMHelper not available yet — skip Ollama */ }
     } catch (e: any) {
       console.warn('[HindsightManager] buildCredentialEnv: could not read CredentialsManager (non-fatal):', e?.message);
     }
 
     if (Object.keys(extra).length > 0) {
       const providerList = Object.keys(extra)
-        .filter((k) => k.endsWith('_API_KEY') || k === 'HINDSIGHT_LLM_ENABLE_OLLAMA')
-        .map((k) => k.replace('_API_KEY', '').replace('HINDSIGHT_LLM_ENABLE_', '').toLowerCase())
+        .filter((k) => k.endsWith('_API_KEY'))
+        .map((k) => k.replace('_API_KEY', '').toLowerCase())
         .join(', ');
       console.log(`[HindsightManager] credential env: keys found → ${providerList || 'none'}`);
     } else {
@@ -988,7 +1038,9 @@ export class HindsightManager {
       // not litellm provider keys. Forwarding Gemini/OpenAI/etc. into a Cloud-authenticated
       // process leaks user credentials into a server the user does not own.
       const cfg = this.getHindsightConfig();
-      const credsEnv = (cfg && !isLocalTarget(cfg.baseUrl)) ? {} : this.buildCredentialEnv();
+      const local = selectedLocalModel();
+      this.cloudReads = !local && !namedByTheUser();
+      const credsEnv = (cfg && !isLocalTarget(cfg.baseUrl)) ? {} : local ? localModelEnv(local) : this.buildCredentialEnv();
 
       const spawnOpts = {
         detached: !isWin,   // own process group on POSIX for group-kill on quit
@@ -996,10 +1048,9 @@ export class HindsightManager {
         stdio,
         cwd: spawnCwd,
         // Forward credentials from CredentialsManager into the child's env so the
-        // packaged app doesn't need .env or manual GEMINI_API_KEY exports. The shell
-        // script (hindsight-start.sh) picks these up and builds the litellm router.
+        // packaged app doesn't need .env or manual GEMINI_API_KEY exports.
         // augmentPath() fixes the Finder-launch minimal-PATH caveat (python3 not found).
-        env: withoutRefusedKeys({ ...process.env, PATH: this.augmentPath(), ...credsEnv }),
+        env: withoutRefusedKeys({ ...process.env, PATH: this.augmentPath(), ...credsEnv }, local !== null && !namedByTheUser()),
       };
       this.serverProcess = allowShell
         // Legacy shell form (opt-in via HINDSIGHT_SERVER_COMMAND_ALLOW_SHELL=true).
@@ -1029,6 +1080,7 @@ export class HindsightManager {
         // log so the reason is visible in the app log instead of a bare exit code.
         const failed = code !== null && code !== 0;
         if (failed) {
+          this.cloudReads = false; // a server that answers after this is not the one we started
           this.logServerFailureTail();
           // Only surface the broadcast if a spawn was in flight (i.e. we polled for readiness).
           // A user-initiated stopSync() clears isAppManaged BEFORE the close fires, so the

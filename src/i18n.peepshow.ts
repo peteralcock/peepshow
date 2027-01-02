@@ -22,12 +22,12 @@ const ROWS: Record<string, readonly [string, string, string, string, string]> = 
     'Ejecuta en este ordenador el código generado con casos de prueba y se corrige solo. El código puede acceder a tus archivos y a la red.',
     'Executa neste computador o código gerado com casos de teste e se corrige sozinho. O código pode acessar seus arquivos e a rede.',
   ],
-  'Starts the companion with Natively and hands it the keys of the AI providers you approved. It is a program of its own, outside the network policy.': [
-    'Запускает Companion вместе с Natively и передаёт ему ключи AI-провайдеров, которые вы разрешили. Это отдельная программа, и сетевая политика на неё не распространяется.',
-    '随 Natively 启动 Companion，并把您已批准的 AI 提供商的密钥交给它。它是独立的程序，不受网络策略约束。',
-    'Natively とともに Companion を起動し、許可した AI プロバイダーのキーを渡します。独立したプログラムのため、ネットワークポリシーの対象外です。',
-    'Inicia Companion con Natively y le entrega las claves de los proveedores de IA que aprobaste. Es un programa aparte, fuera de la política de red.',
-    'Inicia o Companion junto com o Natively e entrega a ele as chaves dos provedores de IA que você aprovou. É um programa à parte, fora da política de rede.',
+  'Starts the companion with Natively. An AI reads each meeting summary in it: the Ollama model you selected, or else an AI provider you approved, with your key. It is a program of its own, outside the network policy.': [
+    'Запускает Companion вместе с Natively. Каждую сводку встречи в нём читает AI: выбранная вами модель Ollama, а если она не выбрана, разрешённый вами AI-провайдер с вашим ключом. Это отдельная программа, и сетевая политика на неё не распространяется.',
+    '随 Natively 启动 Companion。其中的每份会议摘要都会由 AI 读取：您选择的 Ollama 模型；如果未选择，则是您已批准的 AI 提供商，并使用您的密钥。它是独立的程序，不受网络策略约束。',
+    'Natively とともに Companion を起動します。その中で、会議の要約はすべて AI が読み取ります。選択した Ollama モデルか、選択していない場合は許可した AI プロバイダーで、その場合はあなたのキーを使います。独立したプログラムのため、ネットワークポリシーの対象外です。',
+    'Inicia Companion con Natively. En él, una IA lee cada resumen de reunión: el modelo de Ollama que seleccionaste o, si no, un proveedor de IA que aprobaste, con tu clave. Es un programa aparte, fuera de la política de red.',
+    'Inicia o Companion junto com o Natively. Nele, uma IA lê cada resumo de reunião: o modelo do Ollama que você selecionou ou, caso contrário, um provedor de IA que você aprovou, com a sua chave. É um programa à parte, fora da política de rede.',
   ],
   // Settings > AI Providers, Active Model: a local model that cannot answer now.
   '(switched off)': ['(выключено)', '（已关闭）', '（オフ）', '(desactivado)', '(desativado)'],

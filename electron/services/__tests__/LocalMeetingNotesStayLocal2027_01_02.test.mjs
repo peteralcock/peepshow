@@ -181,6 +181,80 @@ describe('the model of the meeting is not running', { timeout: 120_000 }, () => 
   });
 });
 
+describe('long-term memory: the server that keeps a summary lets an AI read it', { timeout: 120_000 }, () => {
+  const kept = [];
+  let up = true;
+  const memoryServer = http.createServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk) => { body += chunk; }).on('end', () => {
+      if (request.url.endsWith('/memories')) kept.push(body);
+      response.writeHead(up ? 200 : 503, { 'content-type': 'application/json' });
+      response.end('{"success":true}');
+    });
+  });
+  const { HindsightManager } = require(dist('services/HindsightManager.js'));
+  const memory = HindsightManager.getInstance();
+  const local = ollama();
+  let url;
+  before(async () => {
+    url = await local.start();
+    await new Promise((ready) => memoryServer.listen(0, '127.0.0.1', ready));
+    Object.assign(process.env, { NATIVELY_HINDSIGHT_MEMORY: '1', NATIVELY_HINDSIGHT_POST_MEETING_RETAIN: '1', HINDSIGHT_BASE_URL: `http://127.0.0.1:${memoryServer.address().port}`, HINDSIGHT_SERVER_COMMAND: 'node stand-in' });
+  });
+  after(async () => {
+    memory.serverProcess = null;   // its pid is made up
+    memoryServer.closeAllConnections();
+    memoryServer.close();
+    await local.stop();
+  });
+
+  /** The app, its AI client known to the rest of it. Without the look for new models, which asks each provider. */
+  function startWholeApp() {
+    const running = startApp([], url);
+    running.ai.getModelVersionManager().initialize = async () => {};
+    void running.ai.initModelVersionManager();
+    return running;
+  }
+  /** The app starts the server while the cloud model is selected: it gets that provider's key. */
+  async function appStartsIt() {
+    const spawn = cp.spawn;
+    up = false;
+    cp.spawn = () => ({ pid: 0, unref() {}, on() {} });
+    try { await memory.start(); } finally { cp.spawn = spawn; up = true; }
+    assert.ok(memory.serverProcess, 'started');
+  }
+  /** Was the summary of a meeting held with Ollama sent there? */
+  async function sent() {
+    kept.length = 0;
+    assert.equal(await memory.healthCheck(), true);
+    const running = startWholeApp();
+    const id = hold(running, 'ollama-llama3');
+    await running.meetings.stopMeeting();
+    running.ai.setModel(CLOUD, running.servers);
+    assert.deepEqual(await outcome(id), WRITTEN);
+    for (const until = Date.now() + 2_000; Date.now() < until && !kept.length;) await sleep(50);
+    return kept.length > 0;
+  }
+
+  test('to a server that the user runs: yes, as it is their choice', async () => {
+    assert.equal(await sent(), true);
+  });
+
+  test('to one that this app started with the key of a cloud provider: no', async () => {
+    startWholeApp();
+    await appStartsIt();
+    assert.equal(await sent(), false);
+  });
+
+  test('to one that the user runs after the app stopped its own: yes', async () => {
+    startWholeApp();
+    await appStartsIt();
+    memory.serverProcess = { pid: 2 ** 30 };   // no computer gives a program this number
+    memory.stopSync();
+    assert.equal(await sent(), true);
+  });
+});
+
 test('the notes failed: the Active Model is asked once the user says so', { timeout: 60_000 }, async () => {
   const servers = [own('http://127.0.0.1:9')];
   const running = startApp(servers);

@@ -10086,6 +10086,7 @@ export function initializeIpcHandlers(appState: AppState): void {
         explicitlyDisabled: sm.get('hindsightExplicitlyDisabled') === true,
         available,
         authFailed,
+        problem: hm.problem(),
       };
     } catch (e: any) {
       console.warn('[HindsightConfig] get failed:', e?.message);

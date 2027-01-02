@@ -2101,7 +2101,9 @@ export class MeetingPersistence {
                 if (isIntelligenceFlagEnabled('hindsightPostMeetingRetain') && hsCfg && _hm.isAvailable()
                     && meetingData.summaryStatus !== 'failed') {
                     const ltm = LongTermMemoryService.fromFlags({ hindsight: hsCfg });
-                    if (ltm.enabled) {
+                    if (!_hm.takesSummaryBy(localModel)) {
+                        console.log('[Hindsight] summary not sent: a local model wrote it, and a cloud provider would read it in the memory server', { meetingId });
+                    } else if (ltm.enabled) {
                         const summaryText = summaryData?.schemaVersion === 3 && Array.isArray(summaryData?.tldr)
                             ? summaryData.tldr.join('\n')
                             : (typeof summaryData?.overview === 'string'

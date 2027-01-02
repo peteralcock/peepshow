@@ -169,7 +169,7 @@ const FlagRowView: React.FC<{ row: FlagRow; onToggle: (row: FlagRow) => void }> 
     />
   );
 };
-interface HindsightCfg { baseUrl: string; hasApiKey: boolean; autoStart: boolean; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean }
+interface HindsightCfg { baseUrl: string; hasApiKey: boolean; autoStart: boolean; llmProvider: string; available: boolean; mode: 'local' | 'cloud'; synthetic: boolean; explicitlyDisabled: boolean; authFailed: boolean; problem?: string }
 
 // Inline copyable command/snippet — Companion's pairing-link field and its Copy button. Used in
 // the Hindsight setup card so a non-technical user can grab the install / launch /
@@ -722,11 +722,13 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
   //   checking       → a URL exists but health hasn't resolved (incl. the startup grace window
   //                    while the auto-started server loads its embedding models)
   //   connected      → last health check passed
-  //   unreachable    → a URL exists, the grace window elapsed, and the server still didn't answer
+  //   unreachable    → a URL exists, the grace window elapsed, and the server still didn't answer;
+  //                    at once when the app knows why it cannot (`problem`)
   const status: 'not-configured' | 'checking' | 'connected' | 'unreachable' | 'auth-failed' = useMemo(() => {
     if (cfg?.authFailed) return 'auth-failed';
     if (healthy === true) return 'connected';
     if (notSetUp) return 'not-configured';
+    if (cfg?.problem) return 'unreachable';
     if (healthy === null) return 'checking';
     // Down, but still within the startup grace window → show "Checking…" (it's likely booting),
     // not the alarming "Can't connect". After the window, report the real unreachable state.
@@ -735,7 +737,7 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
     // comparison reads Date.now(), which no other dependency tracks, so without it the
     // memo kept its "checking" value forever and a down server never reached
     // "unreachable" (found 2026-09-25 in the Intelligence harness).
-  }, [healthy, notSetUp, graceUntil, cfg?.authFailed, graceTick]);
+  }, [healthy, notSetUp, graceUntil, cfg?.authFailed, cfg?.problem, graceTick]);
 
   // When the grace window expires, force one re-render so a still-down server flips from
   // "Checking…" to "Can't connect" promptly (otherwise it'd wait for the next 4s poll).
@@ -891,7 +893,7 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
           <Collapse open={status === 'unreachable'}>
             <div className="pb-3">
               <SettingsNotice tone={tones.warn} icon={<WifiOff size={14} />} className="">
-                {t('Can’t reach the memory server. Make sure it’s running, then retry.')}
+                {cfg?.problem || t('Can’t reach the memory server. Make sure it’s running, then retry.')}
               </SettingsNotice>
             </div>
           </Collapse>
@@ -1070,7 +1072,7 @@ export const IntelligenceSettings: React.FC<{ autoAnswer?: React.ReactNode; auto
                     <div className="min-w-0">
                       <p className="settings-title text-text-primary">{t('Start memory server automatically at launch')}</p>
                       <p className="text-xs text-text-secondary mt-0.5">
-                        {t('Starts the companion with Natively and hands it the keys of the AI providers you approved. It is a program of its own, outside the network policy.')}
+                        {t('Starts the companion with Natively. An AI reads each meeting summary in it: the Ollama model you selected, or else an AI provider you approved, with your key. It is a program of its own, outside the network policy.')}
                       </p>
                     </div>
                     <SettingsSwitch
